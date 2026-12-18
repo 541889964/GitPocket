@@ -20,6 +20,7 @@ import androidx.core.app.ServiceCompat;
 import com.gitpocket.app.MainActivity;
 import com.gitpocket.app.R;
 import com.gitpocket.app.core.AppPrefs;
+import com.gitpocket.app.core.CrashLog;
 import com.gitpocket.app.core.NetworkUtils;
 import com.gitpocket.app.dns.DnsPacket;
 import com.gitpocket.app.dns.DnsWire;
@@ -38,6 +39,11 @@ import java.util.concurrent.RejectedExecutionException;
  * DNS-only VPN: establishes a tiny point-to-point TUN network whose only route is
  * the virtual DNS server (10.26.0.1). All DNS questions are relayed to DoH over
  * bootstrap IPs; regular page/download traffic never enters this tunnel.
+ *
+ * <p>Defensive notes: every entry point, worker and reader loop catches {@link Throwable}
+ * so an OEM quirk or malformed packet degrades to an error state instead of killing
+ * the process. Initialization runs on a background setup thread after the foreground
+ * notification has been posted, keeping the 5-second ANR window safe.</p>
  */
 public class GitDnsVpnService extends VpnService {
     private static final String TAG = "GitDnsVpnService";
@@ -51,14 +57,17 @@ public class GitDnsVpnService extends VpnService {
     private static final String VPN_NETWORK = "10.26.0.0";
 
     private volatile boolean running = false;
+    private volatile boolean starting = false;
     private volatile boolean errorState = false;
-    private ParcelFileDescriptor tun;
-    private FileInputStream input;
-    private FileOutputStream output;
-    private Thread readerThread;
-    private ExecutorService workers;
-    private DohClient doh;
-    private DohProvider provider;
+    private volatile boolean foregroundStarted = false;
+    private volatile ParcelFileDescriptor tun;
+    private volatile FileInputStream input;
+    private volatile FileOutputStream output;
+    private volatile Thread readerThread;
+    private volatile ExecutorService workers;
+    private volatile ExecutorService setupExecutor;
+    private volatile DohClient doh;
+    private volatile DohProvider provider;
     private final Object writeLock = new Object();
     private Handler mainHandler;
 
@@ -66,26 +75,80 @@ public class GitDnsVpnService extends VpnService {
     public void onCreate() {
         super.onCreate();
         mainHandler = new Handler(Looper.getMainLooper());
-        createChannel();
+        setupExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "gitpocket-vpn-setup");
+            t.setDaemon(true);
+            return t;
+        });
+        try {
+            createChannel();
+        } catch (Throwable t) {
+            CrashLog.mark(this, "vpn:createChannel error " + describe(t));
+        }
+        CrashLog.mark(this, "vpn:service created");
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent == null ? ACTION_START : intent.getAction();
-        if (ACTION_STOP.equals(action)) {
-            errorState = false;
-            releaseResources();
-            VpnState.setStopped();
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
-            stopSelf();
+        try {
+            return handleStartCommand(intent);
+        } catch (Throwable t) {
+            Log.e(TAG, "onStartCommand failed", t);
+            CrashLog.mark(this, "vpn:onStartCommand error " + describe(t));
+            if (!foregroundStarted) {
+                failNow("加速服务启动失败：" + describe(t));
+            } else {
+                postFail("加速服务启动失败：" + describe(t));
+            }
             return START_NOT_STICKY;
         }
-        if (!running) {
-            errorState = false;
-            if (!startAsForeground(buildNotification("正在建立加密 DNS 通道…"))) {
-                return START_NOT_STICKY;
-            }
-            startVpn();
+    }
+
+    private int handleStartCommand(Intent intent) {
+        String action = intent == null ? ACTION_START : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            stopEverything();
+            return START_NOT_STICKY;
+        }
+        if (running || starting) {
+            return START_NOT_STICKY;
+        }
+        starting = true;
+        errorState = false;
+        VpnState.clearError();
+        CrashLog.mark(this, "vpn:start requested provider=" + AppPrefs.getProviderId(this));
+
+        Notification notification;
+        try {
+            notification = buildNotification("正在建立加密 DNS 通道…");
+        } catch (Throwable t) {
+            starting = false;
+            failNow("无法创建通知：" + describe(t));
+            return START_NOT_STICKY;
+        }
+        if (!startAsForeground(notification)) {
+            starting = false;
+            return START_NOT_STICKY;
+        }
+        ExecutorService setup = setupExecutor;
+        if (setup == null) {
+            starting = false;
+            failNow("加速服务尚未就绪，请重试");
+            return START_NOT_STICKY;
+        }
+        try {
+            setup.execute(() -> {
+                try {
+                    startVpn();
+                } catch (Throwable t) {
+                    Log.e(TAG, "startVpn failed", t);
+                    CrashLog.mark(this, "vpn:startVpn error " + describe(t));
+                    postFail("启动直连加速失败：" + describe(t));
+                }
+            });
+        } catch (Throwable t) {
+            starting = false;
+            failNow("无法调度加速初始化：" + describe(t));
         }
         return START_NOT_STICKY;
     }
@@ -94,18 +157,23 @@ public class GitDnsVpnService extends VpnService {
         int type = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type);
+            foregroundStarted = true;
+            CrashLog.mark(this, "vpn:foreground ok type=" + type);
             return true;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "startForeground failed", e);
-            fail("无法启动前台服务：" + (e.getMessage() == null ? "系统限制" : e.getMessage()));
+            CrashLog.mark(this, "vpn:foreground error " + describe(e));
+            failNow("无法启动前台服务：" + describe(e));
             return false;
         }
     }
 
     private void startVpn() {
-        provider = DohProvider.fromId(AppPrefs.getProviderId(this));
+        DohProvider selected = DohProvider.fromId(AppPrefs.getProviderId(this));
+        provider = selected == null ? DohProvider.ALI : selected;
         closeDoh();
-        doh = new DohClient(provider);
+        DohClient client = new DohClient(provider);
+        doh = client;
 
         Builder builder = new Builder();
         builder.setSession("GitPocket 直连加速");
@@ -116,69 +184,120 @@ public class GitDnsVpnService extends VpnService {
         builder.addRoute(VPN_NETWORK, 24);
         builder.setBlocking(true);
         builder.setMetered(false);
-        try {
-            builder.addDisallowedApplication(getPackageName());
-        } catch (Exception ignored) {
-        }
+        // NOTE: deliberately do NOT call addDisallowedApplication(getPackageName()).
+        // Our own WebView / API traffic must also resolve through this virtual DNS;
+        // only 10.26.0.0/24 is routed into the tunnel, so all other traffic still
+        // leaves through the underlying network, and the DoH client itself dials
+        // fixed bootstrap IPs (no DNS lookup → no loop).
 
         ParcelFileDescriptor fd;
         try {
             fd = builder.establish();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "establish failed", e);
+            CrashLog.mark(this, "vpn:establish error " + describe(e));
             fd = null;
         }
         if (fd == null) {
-            fail("无法建立 VPN 通道，请确认已授予 VPN 权限并关闭其他 VPN 后重试");
+            CrashLog.mark(this, "vpn:establish returned null");
+            postFail("无法建立 VPN 通道，请确认已授予 VPN 权限并关闭其他 VPN 后重试");
             return;
         }
 
-        try {
-            tun = fd;
-            input = new FileInputStream(fd.getFileDescriptor());
-            output = new FileOutputStream(fd.getFileDescriptor());
-            workers = Executors.newFixedThreadPool(6, r -> {
-                Thread t = new Thread(r, "gitpocket-doh");
-                t.setDaemon(true);
-                return t;
-            });
-            running = true;
-            VpnState.setRunning(provider.displayName, provider.id);
-            updateNotification("运行中 · " + provider.displayName + " · 仅 DNS 加速");
-            readerThread = new Thread(this::readLoop, "gitpocket-tun");
-            readerThread.start();
-        } catch (Exception e) {
-            Log.w(TAG, "tun stream init failed", e);
-            fail("无法打开 VPN 通道：" + e.getMessage());
+        synchronized (writeLock) {
+            if (!starting || errorState) {
+                // Stop was requested while we were establishing; drop the interface.
+                CrashLog.mark(this, "vpn:stopped during setup");
+                try {
+                    fd.close();
+                } catch (Throwable ignored) {
+                }
+                closeDoh();
+                return;
+            }
+            try {
+                tun = fd;
+                input = new FileInputStream(fd.getFileDescriptor());
+                output = new FileOutputStream(fd.getFileDescriptor());
+                workers = Executors.newFixedThreadPool(6, r -> {
+                    Thread t = new Thread(r, "gitpocket-doh");
+                    t.setDaemon(true);
+                    return t;
+                });
+                running = true;
+                starting = false;
+            } catch (Throwable e) {
+                Log.w(TAG, "tun stream init failed", e);
+                CrashLog.mark(this, "vpn:stream init error " + describe(e));
+                try {
+                    fd.close();
+                } catch (Throwable ignored) {
+                }
+                postFail("无法打开 VPN 通道：" + describe(e));
+                return;
+            }
         }
+
+        CrashLog.mark(this, "vpn:running provider=" + provider.id);
+        VpnState.setRunning(provider.displayName, provider.id);
+        updateNotification("运行中 · " + provider.displayName + " · 仅 DNS 加速");
+        Thread thread = new Thread(this::readLoop, "gitpocket-tun");
+        thread.setDaemon(true);
+        readerThread = thread;
+        thread.start();
     }
 
     private void readLoop() {
         byte[] buffer = new byte[16384];
-        while (running) {
-            int length;
-            try {
-                length = input.read(buffer);
-            } catch (IOException e) {
-                if (running) {
-                    postFail("VPN 通道已断开，请重新开启直连加速");
+        FileInputStream in = input;
+        if (in == null) {
+            return;
+        }
+        try {
+            while (running) {
+                int length;
+                try {
+                    length = in.read(buffer);
+                } catch (Throwable e) {
+                    if (running) {
+                        CrashLog.mark(this, "vpn:read ended " + describe(e));
+                        postFail("VPN 通道已断开，请重新开启直连加速");
+                    }
+                    break;
                 }
-                break;
+                if (length <= 0) {
+                    continue;
+                }
+                DnsPacket.UdpQuery query;
+                try {
+                    query = DnsPacket.parseQuery(buffer, length);
+                } catch (Throwable e) {
+                    // Malformed or unexpected packet: ignore it instead of dying.
+                    continue;
+                }
+                if (query == null) {
+                    continue;
+                }
+                ExecutorService pool = workers;
+                if (pool == null || !running) {
+                    continue;
+                }
+                try {
+                    pool.execute(() -> {
+                        try {
+                            handleQuery(query);
+                        } catch (Throwable e) {
+                            CrashLog.mark(this, "vpn:query error " + describe(e));
+                        }
+                    });
+                } catch (RejectedExecutionException ignored) {
+                } catch (Throwable ignored) {
+                }
             }
-            if (length <= 0) {
-                continue;
-            }
-            DnsPacket.UdpQuery query = DnsPacket.parseQuery(buffer, length);
-            if (query == null) {
-                continue;
-            }
-            ExecutorService pool = workers;
-            if (pool == null) {
-                continue;
-            }
-            try {
-                pool.execute(() -> handleQuery(query));
-            } catch (RejectedExecutionException ignored) {
+        } catch (Throwable t) {
+            if (running) {
+                CrashLog.mark(this, "vpn:readLoop fatal " + describe(t));
+                postFail("加速通道异常：" + describe(t));
             }
         }
     }
@@ -186,129 +305,215 @@ public class GitDnsVpnService extends VpnService {
     private void handleQuery(DnsPacket.UdpQuery query) {
         long start = SystemClock.elapsedRealtime();
         DohClient client = doh;
-        byte[] response;
-        if (client == null) {
+        if (client == null || query == null) {
             return;
         }
+        byte[] response = null;
         try {
             response = client.resolve(query.payload);
-        } catch (Exception e) {
-            response = DnsWire.buildErrorResponse(query.payload, query.payload.length, 2); // SERVFAIL
+        } catch (Throwable e) {
+            try {
+                response = DnsWire.buildErrorResponse(query.payload, query.payload.length, 2); // SERVFAIL
+            } catch (Throwable ignored) {
+                return;
+            }
         }
         if (!running || response == null) {
             return;
         }
-        byte[] packet = DnsPacket.buildUdpResponse(query, response);
-        if (packet == null) {
-            return;
-        }
-        synchronized (writeLock) {
-            FileOutputStream out = output;
-            if (out == null) {
+        try {
+            byte[] packet = DnsPacket.buildUdpResponse(query, response);
+            if (packet == null) {
                 return;
             }
-            try {
-                out.write(packet);
-                out.flush();
-            } catch (IOException e) {
-                return;
+            synchronized (writeLock) {
+                FileOutputStream out = output;
+                if (out == null) {
+                    return;
+                }
+                try {
+                    out.write(packet);
+                    out.flush();
+                } catch (IOException e) {
+                    return;
+                } catch (Throwable e) {
+                    return;
+                }
             }
-        }
-        String domain = DnsWire.questionName(query.payload, query.payload.length);
-        List<String> ips = DnsWire.extractIPv4(response, response.length);
-        String answer;
-        if (!ips.isEmpty()) {
-            answer = ips.get(0);
-        } else if (DnsWire.rcode(response, response.length) == 0) {
-            answer = "无 A 记录";
-        } else {
-            answer = "解析失败";
-        }
-        int latency = (int) Math.max(0L, SystemClock.elapsedRealtime() - start);
-        if (domain != null) {
-            VpnState.record(domain, answer, latency);
+            String domain = DnsWire.questionName(query.payload, query.payload.length);
+            List<String> ips = DnsWire.extractIPv4(response, response.length);
+            String answer;
+            if (!ips.isEmpty()) {
+                answer = ips.get(0);
+            } else if (DnsWire.rcode(response, response.length) == 0) {
+                answer = "无 A 记录";
+            } else {
+                answer = "解析失败";
+            }
+            int latency = (int) Math.max(0L, SystemClock.elapsedRealtime() - start);
+            if (domain != null) {
+                VpnState.record(domain, answer, latency);
+            }
+        } catch (Throwable e) {
+            CrashLog.mark(this, "vpn:reply error " + describe(e));
         }
     }
 
     private void postFail(String message) {
-        Handler h = mainHandler;
-        if (h != null) {
-            h.post(() -> {
-                if (running) {
-                    fail(message);
-                }
-            });
+        if (!running && !starting) {
+            return;
         }
+        Handler h = mainHandler;
+        if (h == null) {
+            failNow(message);
+            return;
+        }
+        h.post(() -> {
+            if (running || starting) {
+                fail(message);
+            }
+        });
+    }
+
+    private void failNow(String message) {
+        fail(message);
     }
 
     private void fail(String message) {
-        releaseResources();
+        if (errorState && !running && !starting) {
+            return;
+        }
+        String safe = message == null ? "直连加速启动失败" : message;
+        CrashLog.mark(this, "vpn:fail " + safe);
+        running = false;
+        starting = false;
         errorState = true;
-        VpnState.setError(message);
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
-        stopSelf();
-        NetworkUtils.toast(this, message);
+        foregroundStarted = false;
+        releaseResources();
+        VpnState.setError(safe);
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignored) {
+        }
+        try {
+            stopSelf();
+        } catch (Throwable ignored) {
+        }
+        NetworkUtils.toast(this, safe);
+    }
+
+    private void stopEverything() {
+        CrashLog.mark(this, "vpn:stop requested");
+        running = false;
+        starting = false;
+        errorState = false;
+        foregroundStarted = false;
+        releaseResources();
+        VpnState.setStopped();
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignored) {
+        }
+        try {
+            stopSelf();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void releaseResources() {
         running = false;
-        ParcelFileDescriptor oldTun = tun;
-        tun = null;
+        ParcelFileDescriptor oldTun;
+        FileInputStream oldInput;
+        FileOutputStream oldOutput;
+        Thread oldReader;
+        ExecutorService oldWorkers;
+        synchronized (writeLock) {
+            oldTun = tun;
+            tun = null;
+            oldInput = input;
+            input = null;
+            oldOutput = output;
+            output = null;
+            oldReader = readerThread;
+            readerThread = null;
+            oldWorkers = workers;
+            workers = null;
+        }
+        if (oldInput != null) {
+            try {
+                oldInput.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (oldOutput != null) {
+            try {
+                oldOutput.close();
+            } catch (Throwable ignored) {
+            }
+        }
         if (oldTun != null) {
             try {
                 oldTun.close();
-            } catch (IOException ignored) {
+            } catch (Throwable ignored) {
             }
         }
-        if (input != null) {
+        if (oldReader != null) {
             try {
-                input.close();
-            } catch (IOException ignored) {
+                oldReader.interrupt();
+            } catch (Throwable ignored) {
             }
-            input = null;
         }
-        if (output != null) {
+        if (oldWorkers != null) {
             try {
-                output.close();
-            } catch (IOException ignored) {
+                oldWorkers.shutdownNow();
+            } catch (Throwable ignored) {
             }
-            output = null;
-        }
-        if (readerThread != null) {
-            readerThread.interrupt();
-            readerThread = null;
-        }
-        if (workers != null) {
-            workers.shutdownNow();
-            workers = null;
         }
         closeDoh();
     }
 
     private void closeDoh() {
-        if (doh != null) {
-            doh.close();
-            doh = null;
+        DohClient old = doh;
+        doh = null;
+        if (old != null) {
+            try {
+                old.close();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
     @Override
     public void onRevoke() {
-        releaseResources();
-        errorState = false;
-        VpnState.setStopped();
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
-        stopSelf();
-        super.onRevoke();
+        try {
+            stopEverything();
+        } catch (Throwable ignored) {
+        }
+        try {
+            super.onRevoke();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
     public void onDestroy() {
-        releaseResources();
-        if (!errorState) {
-            VpnState.setStopped();
+        try {
+            releaseResources();
+            if (!errorState) {
+                VpnState.setStopped();
+            }
+            foregroundStarted = false;
+            ExecutorService setup = setupExecutor;
+            setupExecutor = null;
+            if (setup != null) {
+                setup.shutdownNow();
+            }
+        } catch (Throwable ignored) {
         }
-        super.onDestroy();
+        try {
+            super.onDestroy();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void createChannel() {
@@ -356,7 +561,20 @@ public class GitDnsVpnService extends VpnService {
             if (nm != null) {
                 nm.notify(NOTIFICATION_ID, buildNotification(text));
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
+    }
+
+    private static String describe(Throwable t) {
+        if (t == null) {
+            return "未知错误";
+        }
+        String name = t.getClass().getSimpleName();
+        String msg = t.getMessage();
+        if (msg == null || msg.trim().isEmpty()) {
+            return name;
+        }
+        String clean = msg.length() > 160 ? msg.substring(0, 160) + "…" : msg;
+        return name + ": " + clean;
     }
 }

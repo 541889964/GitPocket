@@ -54,10 +54,21 @@ import com.gitpocket.app.core.RecordStore;
 import com.gitpocket.app.core.ThemeColors;
 import com.gitpocket.app.core.Ui;
 import com.gitpocket.app.ui.DiagnosticsSheet;
+import com.gitpocket.app.ui.TextTranslatorSheet;
 import com.gitpocket.app.ui.widgets.GradientPillButton;
 import com.gitpocket.app.vpn.VpnState;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import com.gitpocket.app.translate.TranslateEngine;
+import com.gitpocket.app.translate.TranslateException;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -90,6 +101,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
     private final RecordStore bookmarks;
     private final RecordStore history;
     private final DownloadStore downloads;
+    private final TranslateEngine translateEngine;
     private final List<Tab> tabs = new ArrayList<>();
     private long activeId = -1;
     private long nextId = 1;
@@ -107,9 +119,15 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
     private ImageView btnMore;
     private TextView tvTabBadge;
     private TextView tvAddress;
+    private TextView btnTranslate;
     private ProgressBar progressBar;
     private FrameLayout body;
     private FrameLayout webContainer;
+    private LinearLayout translateBanner;
+    private ProgressBar translateSpinner;
+    private TextView tvTranslateStatus;
+    private TextView tvTranslateAction;
+    private String pageScript;
     private LinearLayout loadingOverlay;
     private ScrollView errorScroll;
     private TextView tvErrorTitle;
@@ -128,6 +146,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
         bookmarks = new RecordStore(context, "bookmarks", 200);
         history = new RecordStore(context, "history", 300);
         downloads = new DownloadStore(context);
+        translateEngine = TranslateEngine.get(context);
         buildTopBar(context);
         buildBody(context);
         restoreTabs();
@@ -167,7 +186,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
 
         LinearLayout pill = Ui.row(c);
         pill.setMinimumHeight(Ui.dp(c, 40));
-        pill.setPadding(Ui.dp(c, 12), 0, Ui.dp(c, 10), 0);
+        pill.setPadding(Ui.dp(c, 12), 0, Ui.dp(c, 6), 0);
         pill.setClickable(true);
         pill.setFocusable(true);
         pill.setBackground(Ui.rippleRound(tc.inputFill, Ui.dpF(c, 20), Math.max(1, Ui.dp(c, 1)),
@@ -180,6 +199,18 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
         LinearLayout.LayoutParams addrLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         addrLp.leftMargin = Ui.dp(c, 7);
         pill.addView(tvAddress, addrLp);
+        btnTranslate = Ui.text(c, "译", 12.5f, tc.accent, true);
+        btnTranslate.setGravity(Gravity.CENTER);
+        btnTranslate.setSingleLine(true);
+        btnTranslate.setContentDescription("翻译为中文");
+        btnTranslate.setClickable(true);
+        btnTranslate.setFocusable(true);
+        btnTranslate.setBackground(Ui.rippleRound(tc.accentSoft, Ui.dpF(c, 14), Math.max(1, Ui.dp(c, 1)),
+                Ui.alpha(tc.accent, 0.28f), Ui.alpha(tc.accent, 0.20f)));
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(Ui.dp(c, 30), Ui.dp(c, 28));
+        trLp.leftMargin = Ui.dp(c, 6);
+        pill.addView(btnTranslate, trLp);
+        btnTranslate.setOnClickListener(v -> onTranslateButtonClick());
         pill.setOnClickListener(v -> showAddressSheet());
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, Ui.dp(c, 40), 1f);
         pillLp.leftMargin = Ui.dp(c, 2);
@@ -327,6 +358,37 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
 
         errorScroll.addView(errorContent, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         body.addView(errorScroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Floating progress pill shown while a page translation is running.
+        translateBanner = Ui.row(c);
+        translateBanner.setPadding(Ui.dp(c, 12), Ui.dp(c, 7), Ui.dp(c, 6), Ui.dp(c, 7));
+        translateBanner.setBackground(Ui.round(tc.dark ? 0xF2192436 : 0xF7FFFFFF, Ui.dpF(c, 24),
+                Math.max(1, Ui.dp(c, 1)), tc.glassStroke));
+        translateBanner.setElevation(Ui.dp(c, 8));
+        translateBanner.setVisibility(GONE);
+        translateSpinner = new ProgressBar(c);
+        translateSpinner.setIndeterminate(true);
+        translateSpinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(tc.accent));
+        translateBanner.addView(translateSpinner, new LinearLayout.LayoutParams(Ui.dp(c, 15), Ui.dp(c, 15)));
+        tvTranslateStatus = Ui.text(c, "正在翻译…", 12.5f, tc.textPrimary, true);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.leftMargin = Ui.dp(c, 8);
+        translateBanner.addView(tvTranslateStatus, stLp);
+        tvTranslateAction = Ui.text(c, "取消", 12.5f, tc.accent, true);
+        tvTranslateAction.setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6));
+        tvTranslateAction.setBackground(Ui.rippleRound(tc.accentSoft, Ui.dpF(c, 14), 0, 0, Ui.alpha(tc.accent, 0.2f)));
+        tvTranslateAction.setClickable(true);
+        tvTranslateAction.setFocusable(true);
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.leftMargin = Ui.dp(c, 4);
+        translateBanner.addView(tvTranslateAction, acLp);
+        tvTranslateAction.setOnClickListener(v -> cancelPageTranslation());
+        FrameLayout.LayoutParams bannerLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bannerLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        bannerLp.bottomMargin = Ui.dp(c, 18) + bottomInset;
+        bannerLp.leftMargin = Ui.dp(c, 16);
+        bannerLp.rightMargin = Ui.dp(c, 16);
+        body.addView(translateBanner, bannerLp);
     }
 
     private void restoreTabs() {
@@ -380,6 +442,11 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
         webContainer.setPadding(0, 0, 0, bottomInset);
         loadingOverlay.setPadding(0, 0, 0, bottomInset);
         errorScroll.setPadding(0, 0, 0, bottomInset);
+        if (translateBanner != null && translateBanner.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) translateBanner.getLayoutParams();
+            lp.bottomMargin = Ui.dp(getContext(), 18) + bottomInset;
+            translateBanner.setLayoutParams(lp);
+        }
     }
 
     public void onShown() {
@@ -483,6 +550,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
                 } catch (Exception ignored) {
                 }
             }
+            resetTranslationState(t);
             destroyTabWebView(t);
             t.webView = null;
             if (!t.url.isEmpty()) {
@@ -615,7 +683,11 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
     }
 
     private void destroyTabWebView(Tab t) {
-        if (t == null || t.webView == null) {
+        if (t == null) {
+            return;
+        }
+        resetTranslationState(t);
+        if (t.webView == null) {
             return;
         }
         WebView wv = t.webView;
@@ -691,6 +763,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
         tab.loading = true;
         tab.initialLoading = true;
         tab.progress = 0;
+        resetTranslationState(tab);
         if (tab.webView == null) {
             ensureWebView(tab, target);
         } else {
@@ -754,6 +827,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
         t.loading = true;
         t.initialLoading = true;
         t.progress = 0;
+        resetTranslationState(t);
         t.webView.loadUrl(target);
         updateChrome();
         updateOverlayForTab(t);
@@ -769,7 +843,8 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
             return;
         }
         Context c = getContext();
-        WebView wv = new WebView(c);
+        GitWebView wv = new GitWebView(c);
+        wv.setSelectionListener(this::showSelectionTranslationSheet);
         wv.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         wv.setBackgroundColor(ThemeColors.get(c).webBg);
         wv.setOverScrollMode(OVER_SCROLL_NEVER);
@@ -836,6 +911,8 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
             btnBack.setAlpha(0.55f);
             tvTabBadge.setVisibility(GONE);
             progressBar.setVisibility(INVISIBLE);
+            updateTranslateButton(null);
+            refreshTranslateBanner();
             return;
         }
         String display = t.url == null || t.url.isEmpty() ? HOME : t.url;
@@ -856,6 +933,8 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
         if (showProgress) {
             progressBar.setProgress(Math.max(0, Math.min(100, t.progress)));
         }
+        updateTranslateButton(t);
+        refreshTranslateBanner();
     }
 
     private void updateOverlayForTab(Tab t) {
@@ -962,6 +1041,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
         if (tab == null) {
             return;
         }
+        resetTranslationState(tab);
         if (tab.webView != null) {
             try {
                 ViewGroup parent = (ViewGroup) tab.webView.getParent();
@@ -1051,6 +1131,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
             tab.initialLoading = true;
             tab.progress = 0;
             tab.hasLoadedOnce = true;
+            resetTranslationState(tab);
             if (isActive(tab)) {
                 updateChrome();
                 updateOverlayForTab(tab);
@@ -1091,6 +1172,7 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
                 updateOverlayForTab(tab);
             }
             saveSession();
+            maybeAutoTranslate(tab, view);
         }
 
         @Override
@@ -1348,6 +1430,401 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
             return;
         }
         startDownload(null, record.sourceUrl, null, null, null);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // English → Chinese translation
+    // ---------------------------------------------------------------------------------------------
+
+    private void resetTranslationState(Tab tab) {
+        if (tab == null) {
+            return;
+        }
+        tab.translateToken++;
+        tab.translating = false;
+        tab.translated = false;
+        tab.translateTruncated = false;
+        tab.autoTranslateHandled = false;
+        tab.translateTotal = 0;
+        tab.translateProgress = 0;
+    }
+
+    private String pageScript() {
+        if (pageScript == null) {
+            try (InputStream in = getContext().getAssets().open("translate.js")) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                pageScript = out.toString("UTF-8");
+            } catch (Throwable t) {
+                pageScript = "";
+            }
+        }
+        return pageScript;
+    }
+
+    private void maybeAutoTranslate(final Tab tab, final WebView loadedView) {
+        if (destroyed || tab == null || tab.hasError() || tab.autoTranslateHandled) {
+            return;
+        }
+        if (!AppPrefs.isAutoTranslateEnabled(getContext())) {
+            return;
+        }
+        if (tab.url == null || !tab.url.startsWith("http")) {
+            return;
+        }
+        tab.autoTranslateHandled = true;
+        final String pageUrl = tab.url;
+        mainHandler.postDelayed(() -> {
+            if (destroyed || tab.webView != loadedView) {
+                return;
+            }
+            if (tab.loading || tab.hasError() || tab.translated || tab.translating) {
+                return;
+            }
+            if (!pageUrl.equals(tab.url)) {
+                return;
+            }
+            startPageTranslation(tab);
+        }, 420);
+    }
+
+    private void onTranslateButtonClick() {
+        if (destroyed) {
+            return;
+        }
+        Tab t = getActive();
+        if (t == null) {
+            return;
+        }
+        if (t.translating) {
+            NetworkUtils.toast(getContext(), "正在翻译，请稍候…");
+            return;
+        }
+        if (t.translated) {
+            restorePageTranslation(t);
+            return;
+        }
+        if (t.webView == null || t.hasError()) {
+            NetworkUtils.toast(getContext(), "页面尚未就绪，请稍后再试");
+            return;
+        }
+        if (t.loading) {
+            NetworkUtils.toast(getContext(), "页面加载中，请稍候再翻译");
+            return;
+        }
+        startPageTranslation(t);
+    }
+
+    private void startPageTranslation(final Tab tab) {
+        if (destroyed || tab == null) {
+            return;
+        }
+        final WebView wv = tab.webView;
+        if (wv == null || tab.hasError() || tab.translating || tab.translated) {
+            return;
+        }
+        final String script = pageScript();
+        if (script == null || script.isEmpty()) {
+            showTranslationError(tab, "翻译脚本缺失，无法翻译此页面");
+            return;
+        }
+        final int token = ++tab.translateToken;
+        tab.translating = true;
+        tab.translateTruncated = false;
+        tab.translateTotal = 0;
+        tab.translateProgress = 0;
+        refreshTranslateBanner();
+        updateTranslateButton(tab);
+        String js = script + ";\n(function(){try{return window.__gpTranslator.collect();}"
+                + "catch(e){return JSON.stringify({error:String(e)});}})()";
+        try {
+            wv.evaluateJavascript(js, raw -> onTranslateCollected(tab, wv, token, raw));
+        } catch (Throwable e) {
+            failPageTranslation(tab, token, "无法读取页面内容，请刷新后重试");
+        }
+    }
+
+    private void onTranslateCollected(final Tab tab, final WebView wv, final int token, String raw) {
+        if (destroyed || tab.translateToken != token || tab.webView != wv) {
+            return;
+        }
+        String json = decodeJsString(raw);
+        if (json.isEmpty()) {
+            failPageTranslation(tab, token, "未能读取页面文字，请刷新后重试");
+            return;
+        }
+        JSONObject obj;
+        try {
+            obj = new JSONObject(json);
+        } catch (Throwable e) {
+            failPageTranslation(tab, token, "解析页面文字失败，请刷新后重试");
+            return;
+        }
+        if (obj.has("error")) {
+            failPageTranslation(tab, token, "解析页面文字失败，请刷新后重试");
+            return;
+        }
+        JSONArray segments = obj.optJSONArray("segments");
+        if (segments == null || segments.length() == 0) {
+            tab.translating = false;
+            tab.translateTotal = 0;
+            tab.translateProgress = 0;
+            if (isActive(tab)) {
+                refreshTranslateBanner();
+                updateTranslateButton(tab);
+                NetworkUtils.toast(getContext(), "当前页面没有需要翻译的英文内容");
+            }
+            return;
+        }
+        tab.translateTruncated = obj.optBoolean("truncated", false);
+        final List<String> texts = new ArrayList<>();
+        for (int i = 0; i < segments.length(); i++) {
+            texts.add(segments.optString(i, ""));
+        }
+        tab.translateTotal = texts.size();
+        tab.translateProgress = 0;
+        if (isActive(tab)) {
+            refreshTranslateBanner();
+        }
+        translateEngine.translateAsync(texts, new TranslateEngine.Listener() {
+            @Override
+            public void onProgress(int done, int total) {
+                if (destroyed || tab.translateToken != token) {
+                    return;
+                }
+                tab.translateProgress = done;
+                tab.translateTotal = total;
+                if (isActive(tab)) {
+                    refreshTranslateBanner();
+                }
+            }
+
+            @Override
+            public void onSuccess(List<String> translations, String provider) {
+                if (destroyed || tab.translateToken != token || tab.webView != wv) {
+                    return;
+                }
+                applyPageTranslation(tab, wv, token, translations);
+            }
+
+            @Override
+            public void onError(TranslateException error) {
+                if (destroyed || tab.translateToken != token) {
+                    return;
+                }
+                String message = error == null || TextUtils.isEmpty(error.getMessage())
+                        ? "翻译失败，请检查网络后重试" : error.getMessage();
+                failPageTranslation(tab, token, message);
+            }
+        });
+    }
+
+    private void applyPageTranslation(final Tab tab, final WebView wv, final int token,
+                                      List<String> translations) {
+        JSONArray arr = new JSONArray();
+        if (translations != null) {
+            for (String s : translations) {
+                arr.put(s == null ? "" : s);
+            }
+        }
+        String js = "(function(){try{if(!window.__gpTranslator)return 0;return window.__gpTranslator.apply("
+                + JSONObject.quote(arr.toString()) + ");}catch(e){return 0;}})()";
+        try {
+            wv.evaluateJavascript(js, raw -> {
+                if (destroyed || tab.translateToken != token || tab.webView != wv) {
+                    return;
+                }
+                String result = decodeJsString(raw);
+                tab.translating = false;
+                tab.translateTotal = 0;
+                tab.translateProgress = 0;
+                if ("1".equals(result)) {
+                    tab.translated = true;
+                    if (isActive(tab)) {
+                        refreshTranslateBanner();
+                        updateTranslateButton(tab);
+                        NetworkUtils.toast(getContext(), tab.translateTruncated
+                                ? "页面文字较多，已翻译前面的内容"
+                                : "已翻译为中文 · 点地址栏「译」可恢复原文");
+                    }
+                } else {
+                    tab.translated = false;
+                    if (isActive(tab)) {
+                        refreshTranslateBanner();
+                        updateTranslateButton(tab);
+                        NetworkUtils.toast(getContext(), "页面内容已变化，请重新点击「译」");
+                    }
+                }
+            });
+        } catch (Throwable e) {
+            failPageTranslation(tab, token, "应用译文失败，请重试");
+        }
+    }
+
+    private void restorePageTranslation(final Tab tab) {
+        if (destroyed || tab == null) {
+            return;
+        }
+        final WebView wv = tab.webView;
+        tab.translateToken++;
+        tab.translating = false;
+        tab.translateTotal = 0;
+        tab.translateProgress = 0;
+        tab.translated = false;
+        if (wv != null) {
+            String js = "(function(){try{if(!window.__gpTranslator)return 0;"
+                    + "return window.__gpTranslator.restore();}catch(e){return 0;}})()";
+            try {
+                wv.evaluateJavascript(js, null);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (isActive(tab)) {
+            refreshTranslateBanner();
+            updateTranslateButton(tab);
+            NetworkUtils.toast(getContext(), "已恢复英文原文");
+        }
+    }
+
+    private void cancelPageTranslation() {
+        Tab t = getActive();
+        if (t == null || !t.translating) {
+            return;
+        }
+        t.translateToken++;
+        t.translating = false;
+        t.translateTotal = 0;
+        t.translateProgress = 0;
+        refreshTranslateBanner();
+        updateTranslateButton(t);
+        NetworkUtils.toast(getContext(), "已取消翻译");
+    }
+
+    private void failPageTranslation(Tab tab, int token, String message) {
+        if (destroyed || tab == null || tab.translateToken != token) {
+            return;
+        }
+        tab.translating = false;
+        tab.translateTotal = 0;
+        tab.translateProgress = 0;
+        if (isActive(tab)) {
+            refreshTranslateBanner();
+            updateTranslateButton(tab);
+            showTranslationError(tab, message);
+        }
+    }
+
+    private void showTranslationError(final Tab tab, String message) {
+        if (destroyed || tab == null || !isActive(tab)) {
+            return;
+        }
+        try {
+            new MaterialAlertDialogBuilder(getContext())
+                    .setTitle("翻译失败")
+                    .setMessage(message)
+                    .setNegativeButton("关闭", null)
+                    .setPositiveButton("重试", (d, w) -> {
+                        if (!destroyed && !tab.translating && !tab.translated) {
+                            startPageTranslation(tab);
+                        }
+                    })
+                    .show();
+        } catch (Throwable e) {
+            NetworkUtils.toast(getContext(), message);
+        }
+    }
+
+    private void updateTranslateButton(Tab t) {
+        if (btnTranslate == null) {
+            return;
+        }
+        Context c = getContext();
+        if (c == null) {
+            return;
+        }
+        ThemeColors tc = ThemeColors.get(c);
+        boolean translated = t != null && t.translated;
+        boolean busy = t != null && t.translating;
+        if (translated) {
+            btnTranslate.setText("译");
+            btnTranslate.setTextColor(tc.dark ? 0xFF081120 : Color.WHITE);
+            btnTranslate.setBackground(Ui.rippleRound(tc.accent, Ui.dpF(c, 14), 0, 0, 0x40FFFFFF));
+            btnTranslate.setAlpha(1f);
+            btnTranslate.setContentDescription("显示英文原文");
+        } else {
+            btnTranslate.setText(busy ? "…" : "译");
+            btnTranslate.setTextColor(tc.accent);
+            btnTranslate.setBackground(Ui.rippleRound(tc.accentSoft, Ui.dpF(c, 14),
+                    Math.max(1, Ui.dp(c, 1)), Ui.alpha(tc.accent, 0.28f), Ui.alpha(tc.accent, 0.20f)));
+            btnTranslate.setAlpha(busy ? 0.7f : 1f);
+            btnTranslate.setContentDescription(busy ? "正在翻译" : "翻译为中文");
+        }
+    }
+
+    private void refreshTranslateBanner() {
+        if (translateBanner == null) {
+            return;
+        }
+        if (destroyed) {
+            translateBanner.setVisibility(GONE);
+            return;
+        }
+        Tab t = getActive();
+        if (t == null || !t.translating) {
+            translateBanner.setVisibility(GONE);
+            return;
+        }
+        translateBanner.setVisibility(VISIBLE);
+        if (tvTranslateStatus != null) {
+            if (t.translateTotal <= 0) {
+                tvTranslateStatus.setText("正在提取英文内容…");
+            } else {
+                int done = Math.min(Math.max(0, t.translateProgress), t.translateTotal);
+                tvTranslateStatus.setText("正在翻译 " + done + "/" + t.translateTotal + "…");
+            }
+        }
+    }
+
+    private void showSelectionTranslationSheet(String text) {
+        if (destroyed) {
+            return;
+        }
+        String trimmed = text == null ? "" : text.trim();
+        if (trimmed.isEmpty()) {
+            NetworkUtils.toast(getContext(), "未获取到选中文字，请重新长按选择");
+            return;
+        }
+        if (trimmed.length() > 6000) {
+            NetworkUtils.toast(getContext(), "选中文字较长，建议使用整页翻译");
+            return;
+        }
+        TextTranslatorSheet.showSelection(getContext(), trimmed, bottomInset);
+    }
+
+    private static String decodeJsString(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String s = raw.trim();
+        if (s.isEmpty() || "null".equals(s) || "undefined".equals(s)) {
+            return "";
+        }
+        try {
+            Object parsed = new JSONTokener(s).nextValue();
+            if (parsed instanceof String) {
+                return (String) parsed;
+            }
+            if (parsed == JSONObject.NULL) {
+                return "";
+            }
+            return String.valueOf(parsed);
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1686,6 +2163,34 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
 
         boolean bookmarked = bookmarks.contains(pageUrl);
 
+        if (t.translating) {
+            list.addView(menuRow(c, R.drawable.ic_translate, "取消翻译", "翻译中", true, v -> {
+                dialog.dismiss();
+                cancelPageTranslation();
+            }));
+        } else if (t.translated) {
+            list.addView(menuRow(c, R.drawable.ic_translate, "显示英文原文", "已翻译", true, v -> {
+                dialog.dismiss();
+                restorePageTranslation(t);
+            }));
+        } else {
+            list.addView(menuRow(c, R.drawable.ic_translate, "翻译此页为中文", null, false, v -> {
+                dialog.dismiss();
+                if (t.loading) {
+                    NetworkUtils.toast(c, "页面加载中，请稍候再翻译");
+                } else {
+                    startPageTranslation(t);
+                }
+            }));
+        }
+        list.addView(menuRow(c, R.drawable.ic_translate, "文本翻译", "英 → 中", false, v -> {
+            dialog.dismiss();
+            mainHandler.postDelayed(() -> {
+                if (!destroyed) {
+                    TextTranslatorSheet.show(c, "", bottomInset);
+                }
+            }, 120);
+        }));
         list.addView(menuRow(c, R.drawable.ic_refresh, "刷新", null, false, v -> {
             dialog.dismiss();
             reloadActive();

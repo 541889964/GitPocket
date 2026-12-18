@@ -19,6 +19,7 @@ public final class AppPrefs {
     private static final String KEY_GATEWAY_ENABLED = "gateway_enabled";
     private static final String KEY_GATEWAY_URL = "gateway_url";
     private static final String KEY_LAST_TAB = "last_main_tab";
+    private static final String KEY_AUTO_TRANSLATE = "auto_translate_pages";
 
     private AppPrefs() {
     }
@@ -77,6 +78,14 @@ public final class AppPrefs {
 
     public static void setLastMainTab(Context context, int tab) {
         sp(context).edit().putInt(KEY_LAST_TAB, tab).apply();
+    }
+
+    public static boolean isAutoTranslateEnabled(Context context) {
+        return sp(context).getBoolean(KEY_AUTO_TRANSLATE, false);
+    }
+
+    public static void setAutoTranslateEnabled(Context context, boolean enabled) {
+        sp(context).edit().putBoolean(KEY_AUTO_TRANSLATE, enabled).apply();
     }
 
     /** Applies the persisted mode. Safe to call before super.onCreate(). */

@@ -40,7 +40,9 @@ import com.gitpocket.app.core.RecordStore;
 import com.gitpocket.app.core.ThemeColors;
 import com.gitpocket.app.core.Ui;
 import com.gitpocket.app.ui.DiagnosticsSheet;
+import com.gitpocket.app.ui.TextTranslatorSheet;
 import com.gitpocket.app.ui.HomeView;
+import com.gitpocket.app.ui.MeView;
 import com.gitpocket.app.ui.RecordsView;
 import com.gitpocket.app.ui.SettingsView;
 import com.gitpocket.app.ui.widgets.AuroraBackgroundView;
@@ -48,9 +50,9 @@ import com.gitpocket.app.ui.widgets.BottomNavView;
 import com.gitpocket.app.vpn.GitDnsVpnService;
 import com.gitpocket.app.vpn.VpnState;
 
-/** Single-activity shell: hosts the three main screens, the browser and the DNS-only VPN flow. */
+/** Single-activity shell: hosts the four main screens, the browser and the DNS-only VPN flow. */
 public class MainActivity extends AppCompatActivity implements
-        HomeView.Host, RecordsView.Host, SettingsView.Host, BrowserView.Host, DiagnosticsSheet.Host {
+        HomeView.Host, MeView.Host, RecordsView.Host, SettingsView.Host, BrowserView.Host, DiagnosticsSheet.Host {
 
     private FrameLayout root;
     private View mainContent;
@@ -58,6 +60,7 @@ public class MainActivity extends AppCompatActivity implements
     private AuroraBackgroundView auroraBg;
     private BottomNavView bottomNav;
     private HomeView homeView;
+    private MeView meView;
     private RecordsView recordsView;
     private SettingsView settingsView;
     private BrowserView browserView;
@@ -91,6 +94,13 @@ public class MainActivity extends AppCompatActivity implements
                     pendingVpnConsent = null;
                     accelDesired = false;
                     NetworkUtils.toast(this, "未授予 VPN 权限，无法开启直连加速");
+                }
+            });
+
+    private final ActivityResultLauncher<String[]> repoFilePickerLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), uris -> {
+                if (meView != null && uris != null && !uris.isEmpty()) {
+                    meView.onRepoFilesPicked(uris);
                 }
             });
 
@@ -157,9 +167,12 @@ public class MainActivity extends AppCompatActivity implements
         root.setBackgroundColor(ThemeColors.get(this).bgBase);
 
         homeView = new HomeView(this, this);
+        meView = new MeView(this, this);
         recordsView = new RecordsView(this, this);
         settingsView = new SettingsView(this, this);
         screenContainer.addView(homeView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        screenContainer.addView(meView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         screenContainer.addView(recordsView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -180,7 +193,7 @@ public class MainActivity extends AppCompatActivity implements
             return insets;
         });
 
-        currentTab = Math.max(0, Math.min(2, AppPrefs.getLastMainTab(this)));
+        currentTab = Math.max(0, Math.min(3, AppPrefs.getLastMainTab(this)));
         accelDesired = VpnState.isRunning();
         bottomNav.setOnItemSelected(index -> {
             if (browserShown) {
@@ -202,6 +215,9 @@ public class MainActivity extends AppCompatActivity implements
                     hideBrowser();
                     return;
                 }
+                if (currentTab == 1 && meView != null && meView.handleBack()) {
+                    return;
+                }
                 if (currentTab != 0) {
                     switchMainTab(0);
                     return;
@@ -220,6 +236,7 @@ public class MainActivity extends AppCompatActivity implements
             return;
         }
         homeView.setInsets(topInset, bottomInset);
+        meView.setInsets(topInset, bottomInset);
         recordsView.setInsets(topInset, bottomInset);
         settingsView.setInsets(topInset, bottomInset);
         browserView.setInsets(topInset, bottomInset);
@@ -232,18 +249,21 @@ public class MainActivity extends AppCompatActivity implements
         }    }
 
     private void switchMainTab(int index) {
-        if (index < 0 || index > 2) {
+        if (index < 0 || index > 3) {
             index = 0;
         }
         currentTab = index;
         AppPrefs.setLastMainTab(this, index);
         bottomNav.selectIndex(index, false);
         homeView.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        recordsView.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
-        settingsView.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        meView.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        recordsView.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        settingsView.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
         if (index == 0) {
             homeView.onShown();
         } else if (index == 1) {
+            meView.onShown();
+        } else if (index == 2) {
             recordsView.onShown();
         } else {
             settingsView.onShown();
@@ -334,6 +354,8 @@ public class MainActivity extends AppCompatActivity implements
         super.onResume();
         if (browserShown) {
             browserView.onShown();
+        } else if (currentTab == 1 && meView != null) {
+            meView.onShown();
         }
     }
 
@@ -375,13 +397,33 @@ public class MainActivity extends AppCompatActivity implements
 
     @Override
     public void openRecords(int tab) {
-        switchMainTab(1);
+        switchMainTab(2);
         recordsView.selectTab(tab);
+    }
+
+    @Override
+    public void pickRepoFiles() {
+        if (meView == null) {
+            return;
+        }
+        NetworkUtils.hideKeyboard(this);
+        try {
+            repoFilePickerLauncher.launch(new String[]{"*/*"});
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? "系统限制" : e.getMessage();
+            NetworkUtils.toast(this, "无法打开文件选择器：" + msg);
+        }
     }
 
     @Override
     public void openDiagnostics() {
         DiagnosticsSheet.show(this, this);
+    }
+
+    @Override
+    public void openTextTranslator() {
+        NetworkUtils.hideKeyboard(this);
+        TextTranslatorSheet.show(this, "", bottomInset);
     }
 
     @Override

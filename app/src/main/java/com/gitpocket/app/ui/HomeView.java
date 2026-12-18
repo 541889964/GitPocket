@@ -53,6 +53,8 @@ public class HomeView extends ScrollView implements VpnState.Listener {
         void openDiagnostics();
 
         void requestAcceleration(boolean enable, Runnable onEnabled);
+
+        void openTextTranslator();
     }
 
     private final Host host;
@@ -219,6 +221,35 @@ public class HomeView extends ScrollView implements VpnState.Listener {
         goButton.setOnClickListener(v -> submitSearch());
         searchBox.addView(goButton, new LinearLayout.LayoutParams(Ui.dp(context, 42), Ui.dp(context, 42)));
 
+        // ---------- English → Chinese translation entry ----------
+        LinearLayout translateEntry = Ui.row(context);
+        translateEntry.setPadding(Ui.dp(context, 12), Ui.dp(context, 9), Ui.dp(context, 10), Ui.dp(context, 9));
+        translateEntry.setBackground(Ui.rippleRound(tc.glassFill, Ui.dpF(context, 20),
+                Math.max(1, Ui.dp(context, 1)), tc.glassStroke, Ui.alpha(tc.accent, 0.10f)));
+        translateEntry.setClickable(true);
+        translateEntry.setFocusable(true);
+        FrameLayout translateBadge = new FrameLayout(context);
+        translateBadge.setBackground(Ui.round(tc.accentSoft, Ui.dpF(context, 15), 0, 0));
+        ImageView translateIcon = Ui.icon(context, R.drawable.ic_translate, 17, tc.accent);
+        FrameLayout.LayoutParams tiLp = new FrameLayout.LayoutParams(Ui.dp(context, 17), Ui.dp(context, 17));
+        tiLp.gravity = Gravity.CENTER;
+        translateBadge.addView(translateIcon, tiLp);
+        translateEntry.addView(translateBadge, new LinearLayout.LayoutParams(Ui.dp(context, 32), Ui.dp(context, 32)));
+        LinearLayout translateCol = Ui.column(context);
+        translateCol.addView(Ui.text(context, "英译中", 13.5f, tc.textPrimary, true));
+        TextView translateDesc = Ui.text(context, "输入或粘贴英文，一键翻译成中文", 10.5f, tc.textSecondary, false);
+        LinearLayout.LayoutParams tdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tdLp.topMargin = Ui.dp(context, 3);
+        translateCol.addView(translateDesc, tdLp);
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tcLp.leftMargin = Ui.dp(context, 10);
+        translateEntry.addView(translateCol, tcLp);
+        translateEntry.addView(Ui.icon(context, R.drawable.ic_chevron_right, 18, tc.textTertiary));
+        translateEntry.setOnClickListener(v -> host.openTextTranslator());
+        LinearLayout.LayoutParams transLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        transLp.topMargin = Ui.dp(context, 10);
+        content.addView(translateEntry, transLp);
+
         // ---------- Quick tiles ----------
         addSectionHeader("快捷入口", null);
         LinearLayout tileRow1 = Ui.row(context);
@@ -347,8 +378,17 @@ public class HomeView extends ScrollView implements VpnState.Listener {
             providerName = VpnState.getProviderName();
         }
         tvTitle.setText(active ? "直连加速运行中" : "一键直连 GitHub");
-        tvSub.setText(active ? "仅接管 DNS 解析，网页与下载仍走本机网络"
-                : "HTTPS 加密解析，避开 DNS 污染，不代理网页");
+        String vpnError = VpnState.getErrorMessage();
+        if (active) {
+            tvSub.setText("仅接管 DNS 解析，网页与下载仍走本机网络");
+            tvSub.setTextColor(tc.textSecondary);
+        } else if (vpnError != null && !vpnError.isEmpty()) {
+            tvSub.setText("启动失败：" + vpnError);
+            tvSub.setTextColor(tc.warning);
+        } else {
+            tvSub.setText("HTTPS 加密解析，避开 DNS 污染，不代理网页");
+            tvSub.setTextColor(tc.textSecondary);
+        }
         btnConnect.setPrimary(!active);
         btnConnect.setText(active ? "断开直连加速" : "一键开启直连加速");
 

@@ -6,7 +6,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -31,8 +30,10 @@ public class GradientPillButton extends AppCompatTextView {
 
     private void init() {
         setGravity(Gravity.CENTER);
-        setSingleLine(true);
-        setEllipsize(TextUtils.TruncateAt.END);
+        // Do not combine singleLine + ellipsize here: when a pill is measured with a
+        // weighted 0dp width, TextView can keep a VERY_WIDE layout and push centred text
+        // outside the button bounds. Short labels stay on one line via maxLines instead.
+        setMaxLines(1);
         setIncludeFontPadding(false);
         setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);

@@ -16,6 +16,15 @@ final class Tab {
     String errorDesc = "";
     String failedUrl = "";
 
+    // In-page translation state (reset on every top-level navigation / renderer restart).
+    boolean translating;
+    boolean translated;
+    boolean translateTruncated;
+    boolean autoTranslateHandled;
+    int translateToken;
+    int translateTotal;
+    int translateProgress;
+
     Tab(long id) {
         this.id = id;
     }

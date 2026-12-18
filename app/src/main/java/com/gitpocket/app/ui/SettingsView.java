@@ -19,6 +19,7 @@ import androidx.appcompat.app.AlertDialog;
 
 import com.gitpocket.app.R;
 import com.gitpocket.app.core.AppPrefs;
+import com.gitpocket.app.core.CrashLog;
 import com.gitpocket.app.core.GitHubLinks;
 import com.gitpocket.app.core.NetworkUtils;
 import com.gitpocket.app.core.ThemeColors;
@@ -34,7 +35,7 @@ import java.util.Arrays;
 
 /** Settings grouped into a few calm glass cards: appearance, acceleration, downloads, data, about. */
 public class SettingsView extends ScrollView {
-    public static final String VERSION_NAME = "1.0.0";
+    public static final String VERSION_NAME = "1.0.2";
 
     public interface Host {
         void applyTheme(int mode);
@@ -52,12 +53,15 @@ public class SettingsView extends ScrollView {
         void clearRecords();
 
         void openUrl(String url);
+
+        void openTextTranslator();
     }
 
     private final Host host;
     private final LinearLayout content;
     private final SegmentedView themeSeg;
     private final ToggleView toggleDesktop;
+    private final ToggleView toggleAutoTranslate;
     private final ToggleView toggleGateway;
     private final TextView tvProviderValue;
     private final TextView tvGatewayValue;
@@ -111,6 +115,19 @@ public class SettingsView extends ScrollView {
                 "按电脑版排版加载网页，适合查看代码文件与 Release", toggleDesktop, null, false);
         addDivider(browsing);
 
+        // ---------- Translation ----------
+        GlassCardView translation = addCard(12);
+        toggleAutoTranslate = new ToggleView(context);
+        toggleAutoTranslate.setOnCheckedChanged(checked -> AppPrefs.setAutoTranslateEnabled(getContext(), checked));
+        addSettingRow(translation, R.drawable.ic_translate, "自动翻译英文页面",
+                "打开英文 GitHub 页面后自动译成中文；地址栏「译」可随时还原", toggleAutoTranslate, null, false);
+        addDivider(translation);
+        LinearLayout textTransRow = addSettingRow(translation, R.drawable.ic_file, "文本翻译",
+                "输入或粘贴英文，快速翻译成中文", buildChevronOnly(), null, true);
+        textTransRow.setOnClickListener(v -> host.openTextTranslator());
+        addInfoBox(translation, R.drawable.ic_translate,
+                "地址栏「译」可整页翻译，长按选中文字时可点「翻译」。译文优先由 Microsoft 翻译提供，失败时自动切换备用服务；只有待翻译的文本会发送到翻译服务，不上传账号、Cookie 或浏览记录。");
+
         // ---------- Direct acceleration ----------
         GlassCardView direct = addCard(12);
         tvProviderValue = Ui.text(context, "", 12.5f, tc.textSecondary, true);
@@ -121,6 +138,13 @@ public class SettingsView extends ScrollView {
         LinearLayout diagRow = addSettingRow(direct, R.drawable.ic_trending, "网络体检",
                 "检测系统与加密 DNS、GitHub 连通性", buildChevronOnly(), null, true);
         diagRow.setOnClickListener(v -> host.openDiagnostics());
+        addDivider(direct);
+        LinearLayout logRow = addSettingRow(direct, R.drawable.ic_file, "诊断日志",
+                CrashLog.hasCrash(getContext())
+                        ? "检测到上次异常退出记录，点此查看并复制反馈"
+                        : "查看 VPN 与崩溃诊断记录，用于排查闪退",
+                buildChevronOnly(), null, true);
+        logRow.setOnClickListener(v -> showDiagnosticsLog());
         addInfoBox(direct, R.drawable.ic_shield,
                 "直连加速只接管全机 DNS 解析，不代理网页与下载流量。开启后状态栏会出现 VPN 标识，这是 Android 的系统要求。若系统开启了「私人 DNS」，请设为关闭或自动，否则可能绕过加速。");
 
@@ -143,9 +167,9 @@ public class SettingsView extends ScrollView {
         // ---------- Privacy & data ----------
         GlassCardView data = addCard(12);
         LinearLayout clearWeb = addSettingRow(data, R.drawable.ic_refresh, "清除网页数据",
-                "清除 Cookie、缓存与网页存储（会退出已登录的 GitHub 账号）", buildChevronOnly(), null, true);
+                "清除内置浏览器 Cookie、缓存与网页存储（不影响仓库 Token 登录）", buildChevronOnly(), null, true);
         clearWeb.setOnClickListener(v -> confirm("清除网页数据？",
-                "将清除 Cookie、缓存和网页本地存储，已登录的 GitHub 账号会退出。", "清除", () -> host.clearWebData()));
+                "将清除内置浏览器的 Cookie、缓存和网页本地存储，网页端已登录的 GitHub 账号会退出；「仓库」页的 Token 登录不受影响。", "清除", () -> host.clearWebData()));
         addDivider(data);
         LinearLayout clearRecords = addSettingRow(data, R.drawable.ic_delete, "清除收藏与历史",
                 "移除本机保存的全部浏览记录", buildChevronOnly(), null, true);
@@ -333,11 +357,50 @@ public class SettingsView extends ScrollView {
         int mode = AppPrefs.getThemeMode(c);
         themeSeg.setSelected(mode, false);
         toggleDesktop.setChecked(AppPrefs.isDesktopMode(c), false);
+        toggleAutoTranslate.setChecked(AppPrefs.isAutoTranslateEnabled(c), false);
         boolean enabled = AppPrefs.isGatewayEnabled(c);
         toggleGateway.setChecked(enabled, false);
         tvProviderValue.setText(DohProvider.fromId(AppPrefs.getProviderId(c)).displayName);
         tvGatewayValue.setText(GitHubLinks.displayUrl(AppPrefs.getGatewayUrl(c)));
         rowGateway.setAlpha(enabled ? 1f : 0.52f);
+    }
+
+    private void showDiagnosticsLog() {
+        Context c = getContext();
+        if (c == null) {
+            return;
+        }
+        String log = CrashLog.readAll(c);
+        if (log == null || log.trim().isEmpty()) {
+            new MaterialAlertDialogBuilder(c)
+                    .setTitle("诊断日志")
+                    .setMessage("暂无诊断日志。\n\n当出现闪退或加速失败时，这里会记录设备信息、异常堆栈和 VPN 启动步骤，方便排查问题。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
+        if (log.length() > 24000) {
+            log = log.substring(log.length() - 24000);
+        }
+        final String display = log;
+        AlertDialog dialog = new MaterialAlertDialogBuilder(c)
+                .setTitle("诊断日志")
+                .setMessage(display)
+                .setNegativeButton("关闭", null)
+                .setNeutralButton("清空", (d, w) -> {
+                    CrashLog.clear(c);
+                    NetworkUtils.toast(c, "已清空诊断日志");
+                })
+                .setPositiveButton("复制", (d, w) -> NetworkUtils.copyToClipboard(c, "GitPocket 诊断日志", display))
+                .create();
+        dialog.show();
+        int messageId = c.getResources().getIdentifier("message", "id", "android");
+        TextView msg = messageId == 0 ? null : dialog.findViewById(messageId);
+        if (msg != null) {
+            msg.setTypeface(Typeface.MONOSPACE);
+            msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            msg.setTextIsSelectable(true);
+        }
     }
 
     private void showProviderDialog() {

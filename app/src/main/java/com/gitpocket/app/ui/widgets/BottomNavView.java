@@ -21,14 +21,14 @@ import com.gitpocket.app.R;
 import com.gitpocket.app.core.ThemeColors;
 import com.gitpocket.app.core.Ui;
 
-/** Floating glass bottom navigation: 首页 / 记录 / 设置 with a sliding soft-accent pill. */
+/** Floating glass bottom navigation: 首页 / 仓库 / 记录 / 设置 with a sliding soft-accent pill. */
 public class BottomNavView extends View {
     public interface OnItemSelected {
         void onSelected(int index);
     }
 
-    private static final int[] ICONS = {R.drawable.ic_home, R.drawable.ic_history, R.drawable.ic_settings};
-    private static final String[] LABELS = {"首页", "记录", "设置"};
+    private static final int[] ICONS = {R.drawable.ic_home, R.drawable.ic_repo, R.drawable.ic_history, R.drawable.ic_settings};
+    private static final String[] LABELS = {"首页", "仓库", "记录", "设置"};
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
