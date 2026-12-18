@@ -97,7 +97,8 @@ public class GitHubLiveApiTest {
 
             GitHubClient.RepoContent notes = docsList.get(0);
             client.deleteFile(me.login, repoName, notes.path, notes.sha, branch, "Delete notes via GitPocket");
-            List<GitHubClient.RepoContent> afterDelete = client.listContents(me.login, repoName, "", branch);
+            List<GitHubClient.RepoContent> afterDelete =
+                    awaitRootWithout(client, me.login, repoName, branch, "docs", 2);
             assertEquals("only empty docs/ was removed; hello.txt and README remain", 2, afterDelete.size());
             assertNotNull(findByName(afterDelete, "hello.txt"));
             assertNotNull(findByName(afterDelete, "README.md"));
@@ -105,7 +106,8 @@ public class GitHubLiveApiTest {
 
             client.deleteFile(me.login, repoName, helloUpdated.path, helloUpdated.sha, branch,
                     "Delete hello.txt via GitPocket");
-            List<GitHubClient.RepoContent> finalRoot = client.listContents(me.login, repoName, "", branch);
+            List<GitHubClient.RepoContent> finalRoot =
+                    awaitRootWithout(client, me.login, repoName, branch, "hello.txt", 1);
             assertEquals(1, finalRoot.size());
             assertEquals("README.md", finalRoot.get(0).name);
 
@@ -130,6 +132,19 @@ public class GitHubLiveApiTest {
                 }
             }
         }
+    }
+
+    /** GitHub's contents API can briefly serve a cached tree right after a commit; poll until settled. */
+    private static List<GitHubClient.RepoContent> awaitRootWithout(GitHubClient client, String owner,
+            String repo, String branch, String removedName, int expectedSize) throws Exception {
+        List<GitHubClient.RepoContent> root = client.listContents(owner, repo, "", branch);
+        long deadline = System.currentTimeMillis() + 8000L;
+        while (System.currentTimeMillis() < deadline
+                && (root.size() != expectedSize || findByName(root, removedName) != null)) {
+            Thread.sleep(350L);
+            root = client.listContents(owner, repo, "", branch);
+        }
+        return root;
     }
 
     private static GitHubClient.RepoContent findByName(List<GitHubClient.RepoContent> list, String name) {

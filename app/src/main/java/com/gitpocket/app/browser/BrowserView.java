@@ -853,6 +853,14 @@ public class BrowserView extends LinearLayout implements VpnState.Listener {
             defaultUa = s.getUserAgentString();
         }
         configureSettings(s);
+        try {
+            // Keep the visible tab's renderer at high priority so scrolling and first paint stay smooth;
+            // allow it to be waived when the app goes to background so memory can be reclaimed.
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+            // Pre-raster tabs that are still attached but temporarily hidden behind the active tab.
+            s.setOffscreenPreRaster(true);
+        } catch (Throwable ignored) {
+        }
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(wv, true);

@@ -13,7 +13,14 @@ import org.junit.Test;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.OkHttpClient;
@@ -139,9 +146,11 @@ public class DnsCoreTest {
 
         byte[] plain = queryWithOpt(DnsWire.buildQuery("github.com", 1), false);
         byte[] doQuery = queryWithOpt(DnsWire.buildQuery("github.com", 1), true);
-        assertTrue(DnsWire.cacheKey(plain, plain.length).endsWith("|plain"));
-        assertTrue(DnsWire.cacheKey(doQuery, doQuery.length).endsWith("|do"));
-        assertFalse(DnsWire.cacheKey(plain, plain.length).equals(DnsWire.cacheKey(doQuery, doQuery.length)));
+        String plainKey = DnsWire.cacheKey(plain, plain.length);
+        String doKey = DnsWire.cacheKey(doQuery, doQuery.length);
+        assertTrue(plainKey.endsWith("|1|1"));
+        // DO bit is ignored so prefetched plain queries hit resolver queries with EDNS/DNSSEC.
+        assertEquals(plainKey, doKey);
 
         // A response must never be used as a cache key.
         byte[] response = answerResponse(q1, "140.82.121.4", 60, 0);
@@ -162,6 +171,25 @@ public class DnsCoreTest {
         assertEquals("api.github.com", DnsWire.questionName(err, err.length));
         assertEquals(err.length, DnsWire.parseQuestion(q, q.length).endOffset);
         assertNull(DnsWire.buildErrorResponse(new byte[4], 4, 2));
+    }
+
+    @Test
+    public void noDataResponse_isNoErrorEmptyAnswerForAaaaAndHttps() {
+        for (int type : new int[]{DnsWire.TYPE_AAAA, DnsWire.TYPE_HTTPS}) {
+            byte[] q = DnsWire.buildQuery("raw.githubusercontent.com", type);
+            byte[] nodata = DnsWire.buildNoDataResponse(q, q.length);
+            assertNotNull(nodata);
+            assertTrue(DnsWire.isResponse(nodata, nodata.length));
+            assertEquals(0, DnsWire.rcode(nodata, nodata.length));
+            assertEquals(1, DnsWire.u16(nodata, 4));
+            assertEquals(0, DnsWire.u16(nodata, 6));
+            assertEquals(0, DnsWire.u16(nodata, 8));
+            assertEquals(0, DnsWire.u16(nodata, 10));
+            assertEquals("raw.githubusercontent.com", DnsWire.questionName(nodata, nodata.length));
+            assertEquals(type, DnsWire.questionType(nodata, nodata.length));
+            assertTrue(DnsWire.extractIPv4(nodata, nodata.length).isEmpty());
+        }
+        assertNull(DnsWire.buildNoDataResponse(new byte[4], 4));
     }
 
     @Test
@@ -378,13 +406,42 @@ public class DnsCoreTest {
         assertEquals(1, cache.size());
 
         DnsCache small = new DnsCache();
-        for (int i = 0; i < 300; i++) {
+        for (int i = 0; i < 1100; i++) {
             byte[] qi = DnsWire.buildQuery("host" + i + ".example.com", 1);
             small.put(DnsWire.cacheKey(qi, qi.length), answerResponse(qi, "1.2.3.4", 60, 0));
         }
-        assertEquals(256, small.size());
+        assertEquals(1024, small.size());
         small.clear();
         assertEquals(0, small.size());
+    }
+
+    @Test
+    public void dnsCache_servesStaleAndDoesNotCacheTransientFailures() {
+        DnsCache cache = new DnsCache();
+        byte[] q = DnsWire.buildQuery("github.com", 1);
+        byte[] resp = answerResponse(q, "140.82.121.4", 300, 0);
+        String key = DnsWire.cacheKey(q, q.length);
+        long now = System.currentTimeMillis();
+        cache.putForTest(key, resp, now - 1000L);
+        DnsCache.Hit stale = cache.getHit(key, 0x1234);
+        assertNotNull(stale);
+        assertTrue(stale.stale);
+        assertEquals(0x12, stale.response[0]);
+        assertEquals(0x34, stale.response[1]);
+        assertEquals("140.82.121.4", DnsWire.extractIPv4(stale.response, stale.response.length).get(0));
+        assertNull(cache.get(key, 1)); // get() returns fresh entries only
+
+        cache.putForTest(key, resp, now - 7L * 60L * 60L * 1000L);
+        assertNull(cache.getHit(key, 1));
+
+        DnsCache failures = new DnsCache();
+        byte[] servfail = answerResponse(q, null, 0, 2);
+        failures.put(key, servfail);
+        assertEquals(0, failures.size());
+        byte[] nxdomain = answerResponse(q, null, 0, 3);
+        failures.put(key, nxdomain);
+        assertEquals(1, failures.size());
+        assertNotNull(failures.get(key, 1));
     }
 
     @Test
@@ -513,5 +570,137 @@ public class DnsCoreTest {
         assertEquals("https://dns.alidns.com/dns-query", DohProvider.ALI.url);
         assertEquals("https://doh.pub/dns-query", DohProvider.DNSPOD.url);
         assertEquals(4, DohProvider.displayNames().length);
+    }
+
+    @Test
+    public void dohClient_hedgesSlowPrimaryToBackup() throws Exception {
+        byte[] q = DnsWire.buildQuery("github.com", 1);
+        byte[] backupResp = answerResponse(q, "20.205.243.166", 60, 0);
+        AtomicInteger primaryCalls = new AtomicInteger();
+        DohTransport slow = query -> {
+            primaryCalls.incrementAndGet();
+            try {
+                Thread.sleep(1200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+            return answerResponse(query, "1.1.1.1", 60, 0);
+        };
+        DohTransport fast = query -> {
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+            return backupResp;
+        };
+        DohClient client = new DohClient(
+                Arrays.asList(DohProvider.ALI, DohProvider.DNSPOD),
+                Arrays.asList(slow, fast));
+        long start = System.nanoTime();
+        byte[] result = client.resolve(q);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+        assertEquals("20.205.243.166", DnsWire.extractIPv4(result, result.length).get(0));
+        assertTrue("hedged query took " + elapsedMs + " ms", elapsedMs < 900);
+        assertEquals(1, primaryCalls.get());
+        client.close();
+    }
+
+    @Test
+    public void dohClient_failsOverImmediatelyAndCoolsDownFailedProvider() throws Exception {
+        byte[] q1 = DnsWire.buildQuery("github.com", 1);
+        byte[] q2 = DnsWire.buildQuery("api.github.com", 1);
+        AtomicInteger badCalls = new AtomicInteger();
+        AtomicInteger goodCalls = new AtomicInteger();
+        DohTransport bad = query -> {
+            badCalls.incrementAndGet();
+            throw new IOException("primary down");
+        };
+        DohTransport good = query -> {
+            goodCalls.incrementAndGet();
+            return answerResponse(query, "20.205.243.168", 60, 0);
+        };
+        DohClient client = new DohClient(
+                Arrays.asList(DohProvider.ALI, DohProvider.DNSPOD),
+                Arrays.asList(bad, good));
+        assertNotNull(client.resolve(q1));
+        assertEquals(1, badCalls.get());
+        assertEquals(1, goodCalls.get());
+        assertNotNull(client.resolve(q2));
+        // Primary is in cooldown and moved behind the healthy backup, so it is not called again.
+        assertEquals(1, badCalls.get());
+        assertEquals(2, goodCalls.get());
+        client.close();
+    }
+
+    @Test
+    public void dohClient_coalescesConcurrentIdenticalQueries() throws Exception {
+        byte[] q1 = DnsWire.buildQuery("github.com", 1);
+        byte[] q2 = withDifferentId(q1, 0x2222);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        DohTransport transport = query -> {
+            calls.incrementAndGet();
+            entered.countDown();
+            try {
+                release.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+            return answerResponse(query, "140.82.121.4", 300, 0);
+        };
+        DohClient client = new DohClient(DohProvider.ALI, transport);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<byte[]> f1 = pool.submit(() -> client.resolve(q1));
+            assertTrue(entered.await(1, TimeUnit.SECONDS));
+            Future<byte[]> f2 = pool.submit(() -> client.resolve(q2));
+            Thread.sleep(60);
+            release.countDown();
+            byte[] r1 = f1.get(2, TimeUnit.SECONDS);
+            byte[] r2 = f2.get(2, TimeUnit.SECONDS);
+            assertEquals(1, calls.get());
+            assertEquals((byte) q1[0], r1[0]);
+            assertEquals((byte) q2[0], r2[0]);
+            assertEquals("140.82.121.4", DnsWire.extractIPv4(r2, r2.length).get(0));
+        } finally {
+            pool.shutdownNow();
+            client.close();
+        }
+    }
+
+    @Test
+    public void dohClient_servesStaleWhileRefreshingInBackground() throws Exception {
+        byte[] q = DnsWire.buildQuery("github.com", 1);
+        byte[] staleResp = answerResponse(q, "1.2.3.4", 60, 0);
+        byte[] freshResp = answerResponse(q, "5.6.7.8", 60, 0);
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch refreshed = new CountDownLatch(1);
+        DohClient client = new DohClient(DohProvider.ALI, query -> {
+            calls.incrementAndGet();
+            refreshed.countDown();
+            return freshResp;
+        });
+        client.seedCacheForTest(q, staleResp, System.currentTimeMillis() - 1000L);
+        byte[] first = client.resolve(q);
+        assertEquals("1.2.3.4", DnsWire.extractIPv4(first, first.length).get(0));
+        assertTrue(refreshed.await(2, TimeUnit.SECONDS));
+        long deadline = System.currentTimeMillis() + 1500L;
+        List<String> ips = Collections.emptyList();
+        while (System.currentTimeMillis() < deadline) {
+            byte[] again = client.resolve(q);
+            ips = DnsWire.extractIPv4(again, again.length);
+            if (!ips.isEmpty() && "5.6.7.8".equals(ips.get(0))) {
+                break;
+            }
+            Thread.sleep(20);
+        }
+        assertEquals("5.6.7.8", ips.get(0));
+        assertEquals(1, calls.get());
+        client.close();
     }
 }

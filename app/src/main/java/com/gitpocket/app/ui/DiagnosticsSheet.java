@@ -54,7 +54,7 @@ public final class DiagnosticsSheet {
         LinearLayout header = Ui.row(activity);
         LinearLayout titleCol = Ui.column(activity);
         titleCol.addView(Ui.bold(activity, "网络体检", 20f, tc.textPrimary));
-        TextView subtitle = Ui.text(activity, "检测 github.com · " + provider.displayName + " · 约 3–6 秒", 11.5f, tc.textSecondary, false);
+        TextView subtitle = Ui.text(activity, "检测 github.com · " + provider.displayName + " · 双线加速", 11.5f, tc.textSecondary, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = Ui.dp(activity, 5);
         titleCol.addView(subtitle, subLp);

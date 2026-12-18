@@ -391,7 +391,7 @@ public class MainUiTest {
         assertTrue(hasVisibleTextContaining(root, "gh-proxy.com"));
         assertTrue(hasVisibleText(root, "主题"));
         assertTrue(hasVisibleText(root, "纯净版"));
-        assertTrue(hasVisibleTextContaining(root, "1.0.3 · 轻量 GitHub 直连浏览器"));
+        assertTrue(hasVisibleTextContaining(root, "1.0.4 · 轻量 GitHub 直连浏览器"));
         assertTrue(hasVisibleText(root, "诊断日志"));
         assertTrue(hasVisibleText(root, "查看源代码"));
     }

@@ -98,7 +98,7 @@ public final class NetworkDiagnostics {
                 .build();
 
         Future<CheckResult> systemFuture = pool.submit((Callable<CheckResult>) NetworkDiagnostics::checkSystemDns);
-        Future<CheckResult> dohFuture = pool.submit((Callable<CheckResult>) () -> checkDoh(provider));
+        Future<CheckResult> dohFuture = pool.submit((Callable<CheckResult>) () -> checkDoh(doh));
         Future<CheckResult> githubFuture = pool.submit((Callable<CheckResult>) () -> checkHttps(https, "https://github.com/"));
         Future<CheckResult> rawFuture = pool.submit((Callable<CheckResult>) () -> checkHttps(https, RAW_TEST_URL));
 
@@ -153,16 +153,22 @@ public final class NetworkDiagnostics {
     }
 
     static CheckResult checkDoh(DohProvider provider) {
-        long start = System.nanoTime();
         DohClient client = new DohClient(provider);
+        try {
+            return checkDoh(client);
+        } finally {
+            client.close();
+        }
+    }
+
+    static CheckResult checkDoh(DohClient client) {
+        long start = System.nanoTime();
         try {
             List<String> ips = client.resolveIPv4("github.com");
             long ms = elapsedMs(start);
             return new CheckResult(true, ms, "github.com → " + ips.get(0) + " · " + ms + " ms");
         } catch (Exception e) {
             return new CheckResult(false, elapsedMs(start), "不可用 · " + shortError(e));
-        } finally {
-            client.close();
         }
     }
 

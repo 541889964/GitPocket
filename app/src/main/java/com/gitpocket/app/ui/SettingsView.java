@@ -35,7 +35,7 @@ import java.util.Arrays;
 
 /** Settings grouped into a few calm glass cards: appearance, acceleration, downloads, data, about. */
 public class SettingsView extends ScrollView {
-    public static final String VERSION_NAME = "1.0.3";
+    public static final String VERSION_NAME = "1.0.4";
 
     public interface Host {
         void applyTheme(int mode);
@@ -132,7 +132,7 @@ public class SettingsView extends ScrollView {
         GlassCardView direct = addCard(12);
         tvProviderValue = Ui.text(context, "", 12.5f, tc.textSecondary, true);
         LinearLayout providerRow = addSettingRow(direct, R.drawable.ic_shield, "DNS 解析服务",
-                "HTTPS 加密解析，避开 DNS 污染", buildValueWithChevron(tvProviderValue), null, true);
+                "双线并发自动选最快线路，HTTPS 加密解析", buildValueWithChevron(tvProviderValue), null, true);
         providerRow.setOnClickListener(v -> showProviderDialog());
         addDivider(direct);
         LinearLayout diagRow = addSettingRow(direct, R.drawable.ic_trending, "网络体检",
@@ -146,7 +146,7 @@ public class SettingsView extends ScrollView {
                 buildChevronOnly(), null, true);
         logRow.setOnClickListener(v -> showDiagnosticsLog());
         addInfoBox(direct, R.drawable.ic_shield,
-                "直连加速只接管全机 DNS 解析，不代理网页与下载流量。开启后状态栏会出现 VPN 标识，这是 Android 的系统要求。若系统开启了「私人 DNS」，请设为关闭或自动，否则可能绕过加速。");
+                "直连加速只接管全机 DNS 解析，不代理网页与下载流量。解析采用阿里 DNS + DNSPod 双线并发竞速，自动选用最快结果，并内置本地缓存、热点域名预取与失败自动切换，让网页首次打开也更快。开启后状态栏会出现 VPN 标识，这是 Android 的系统要求。若系统开启了「私人 DNS」，请设为关闭或自动，否则可能绕过加速。");
 
         // ---------- Downloads ----------
         GlassCardView downloads = addCard(12);

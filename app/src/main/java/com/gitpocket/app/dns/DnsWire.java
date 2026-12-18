@@ -13,6 +13,7 @@ public final class DnsWire {
     public static final int TYPE_A = 1;
     public static final int TYPE_AAAA = 28;
     public static final int TYPE_OPT = 41;
+    public static final int TYPE_HTTPS = 65;
 
     public static final class Question {
         public final String name;
@@ -97,7 +98,10 @@ public final class DnsWire {
         return q == null ? null : q.name;
     }
 
-    /** Cache key ignores transaction id and EDNS padding, keeps qname/type/class/DNSSEC DO bit. */
+    /**
+     * Cache key ignores transaction id, EDNS padding and the DNSSEC DO bit so that prefetched
+     * plain queries and resolver queries carrying different EDNS options share one entry.
+     */
     public static String cacheKey(byte[] query, int len) {
         if (query == null || len < 12 || len > query.length || (query[2] & 0x80) != 0) {
             return null;
@@ -106,26 +110,7 @@ public final class DnsWire {
         if (q == null) {
             return null;
         }
-        boolean dnssec = false;
-        int ar = u16(query, 10);
-        int p = q.endOffset;
-        for (int i = 0; i < ar; i++) {
-            int[] consumed = new int[1];
-            int after = skipName(query, p, len, consumed);
-            if (after < 0 || after + 10 > len) {
-                break;
-            }
-            int type = u16(query, after);
-            int rdlen = u16(query, after + 8);
-            if (type == TYPE_OPT && after + 10 + rdlen <= len) {
-                dnssec = (query[after + 6] & 0x80) != 0 || (query[after + 7] & 0x80) != 0;
-            }
-            p = after + 10 + rdlen;
-            if (p > len) {
-                break;
-            }
-        }
-        return q.name.toLowerCase(Locale.ROOT) + "|" + q.type + "|" + q.qclass + "|" + (dnssec ? "do" : "plain");
+        return q.name.toLowerCase(Locale.ROOT) + "|" + q.type + "|" + q.qclass;
     }
 
     public static byte[] buildErrorResponse(byte[] query, int len, int rcode) {
@@ -138,6 +123,23 @@ public final class DnsWire {
         int rd = u16(query, 2) & 0x0100;
         int flags = 0x8000 | 0x0080 | rd | (rcode & 0x000F);
         putU16(out, 2, flags);
+        putU16(out, 4, 1);
+        putU16(out, 6, 0);
+        putU16(out, 8, 0);
+        putU16(out, 10, 0);
+        return out;
+    }
+
+    /** NOERROR + empty answer (NODATA), used for AAAA/HTTPS queries on our IPv4-only tunnel. */
+    public static byte[] buildNoDataResponse(byte[] query, int len) {
+        Question q = parseQuestion(query, len);
+        if (q == null) {
+            return null;
+        }
+        byte[] out = new byte[q.endOffset];
+        System.arraycopy(query, 0, out, 0, q.endOffset);
+        int rd = u16(query, 2) & 0x0100;
+        putU16(out, 2, 0x8000 | 0x0080 | rd);
         putU16(out, 4, 1);
         putU16(out, 6, 0);
         putU16(out, 8, 0);

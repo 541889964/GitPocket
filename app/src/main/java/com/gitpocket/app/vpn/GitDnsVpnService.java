@@ -31,6 +31,10 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -56,6 +60,16 @@ public class GitDnsVpnService extends VpnService {
     private static final String VPN_ADDRESS = "10.26.0.2";
     private static final String DNS_ADDRESS = "10.26.0.1";
     private static final String VPN_NETWORK = "10.26.0.0";
+    private static final int WORKER_THREADS = 12;
+    private static final String[] PREFETCH_HOSTS = {
+            "github.com", "api.github.com", "github.githubassets.com",
+            "avatars.githubusercontent.com", "raw.githubusercontent.com",
+            "objects.githubusercontent.com", "codeload.github.com",
+            "user-images.githubusercontent.com", "private-user-images.githubusercontent.com",
+            "release-assets.githubusercontent.com", "gist.githubusercontent.com",
+            "collector.github.com", "github.io", "github.dev"
+    };
+    private static final String[] PLAIN_FALLBACK_SERVERS = {"223.5.5.5", "119.29.29.29"};
 
     private volatile boolean running = false;
     private volatile boolean starting = false;
@@ -69,6 +83,7 @@ public class GitDnsVpnService extends VpnService {
     private volatile ExecutorService setupExecutor;
     private volatile DohClient doh;
     private volatile DohProvider provider;
+    private volatile boolean fallbackLogged;
     private final Object writeLock = new Object();
     private Handler mainHandler;
 
@@ -173,6 +188,7 @@ public class GitDnsVpnService extends VpnService {
         DohProvider selected = DohProvider.fromId(AppPrefs.getProviderId(this));
         provider = selected == null ? DohProvider.ALI : selected;
         closeDoh();
+        fallbackLogged = false;
         DohClient client = new DohClient(provider);
         doh = client;
 
@@ -220,7 +236,7 @@ public class GitDnsVpnService extends VpnService {
                 tun = fd;
                 input = new FileInputStream(fd.getFileDescriptor());
                 output = new FileOutputStream(fd.getFileDescriptor());
-                workers = Executors.newFixedThreadPool(6, r -> {
+                workers = Executors.newFixedThreadPool(WORKER_THREADS, r -> {
                     Thread t = new Thread(r, "gitpocket-doh");
                     t.setDaemon(true);
                     return t;
@@ -241,7 +257,8 @@ public class GitDnsVpnService extends VpnService {
 
         CrashLog.mark(this, "vpn:running provider=" + provider.id);
         VpnState.setRunning(provider.displayName, provider.id);
-        updateNotification("运行中 · " + provider.displayName + " · 仅 DNS 加速");
+        updateNotification("运行中 · " + provider.displayName + " · DNS 加速");
+        startPrefetch(client);
         Thread thread = new Thread(this::readLoop, "gitpocket-tun");
         thread.setDaemon(true);
         readerThread = thread;
@@ -326,15 +343,105 @@ public class GitDnsVpnService extends VpnService {
         }
     }
 
+    /**
+     * Warm the DoH TLS connection and prefill the DNS cache before the user opens a page.
+     * Netd's first github.com query then either hits cache or joins the in-flight request.
+     */
+    private void startPrefetch(final DohClient client) {
+        CrashLog.mark(this, "vpn:prefetch start hosts=" + PREFETCH_HOSTS.length);
+        for (int lane = 0; lane < 4; lane++) {
+            final int offset = lane;
+            Thread t = new Thread(() -> {
+                for (int i = offset; i < PREFETCH_HOSTS.length; i += 4) {
+                    if (!running || doh != client) {
+                        return;
+                    }
+                    try {
+                        client.resolveIPv4(PREFETCH_HOSTS[i]);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                CrashLog.mark(this, "vpn:prefetch lane done " + offset);
+            }, "gitpocket-dns-prefetch-" + lane);
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    /**
+     * IPv4-only tunnel: answering AAAA/HTTPS locally with NODATA is correct for this network and
+     * removes two useless DoH round-trips per domain. Browsers immediately use the A record.
+     */
+    static boolean isLocalNoDataType(int qtype) {
+        return qtype == DnsWire.TYPE_AAAA || qtype == DnsWire.TYPE_HTTPS;
+    }
+
+    private byte[] resolvePlainUdpFallback(byte[] query) {
+        for (String server : PLAIN_FALLBACK_SERVERS) {
+            DatagramSocket socket = null;
+            try {
+                socket = new DatagramSocket();
+                if (!protect(socket)) {
+                    continue;
+                }
+                socket.setSoTimeout(900);
+                InetAddress address = InetAddress.getByName(server);
+                socket.send(new DatagramPacket(query, query.length, address, 53));
+                byte[] buffer = new byte[2048];
+                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                socket.receive(packet);
+                byte[] response = Arrays.copyOf(packet.getData(), packet.getLength());
+                if (DnsWire.isResponse(response, response.length)
+                        && response[0] == query[0] && response[1] == query[1]) {
+                    if (!fallbackLogged) {
+                        fallbackLogged = true;
+                        CrashLog.mark(this, "vpn:plain fallback ok server=" + server);
+                    }
+                    return response;
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (socket != null) {
+                    try {
+                        socket.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private void handleQuery(DnsPacket.UdpQuery query) {
         long start = SystemClock.elapsedRealtime();
         DohClient client = doh;
         if (client == null || query == null) {
             return;
         }
-        byte[] response = null;
+        DnsWire.Question question = null;
         try {
-            response = client.resolve(query.payload);
+            question = DnsWire.parseQuestion(query.payload, query.payload.length);
+        } catch (Throwable ignored) {
+        }
+        boolean localNoData = question != null && isLocalNoDataType(question.type);
+        byte[] response = null;
+        String answerSource = null;
+        try {
+            if (localNoData) {
+                response = DnsWire.buildNoDataResponse(query.payload, query.payload.length);
+            } else {
+                try {
+                    response = client.resolve(query.payload);
+                } catch (Throwable firstError) {
+                    response = resolvePlainUdpFallback(query.payload);
+                    if (response != null) {
+                        answerSource = "备用 DNS";
+                    }
+                }
+                if (response == null) {
+                    response = DnsWire.buildErrorResponse(query.payload, query.payload.length, 2); // SERVFAIL
+                }
+            }
         } catch (Throwable e) {
             try {
                 response = DnsWire.buildErrorResponse(query.payload, query.payload.length, 2); // SERVFAIL
@@ -364,19 +471,25 @@ public class GitDnsVpnService extends VpnService {
                     return;
                 }
             }
-            String domain = DnsWire.questionName(query.payload, query.payload.length);
-            List<String> ips = DnsWire.extractIPv4(response, response.length);
-            String answer;
-            if (!ips.isEmpty()) {
-                answer = ips.get(0);
-            } else if (DnsWire.rcode(response, response.length) == 0) {
-                answer = "无 A 记录";
-            } else {
-                answer = "解析失败";
-            }
-            int latency = (int) Math.max(0L, SystemClock.elapsedRealtime() - start);
-            if (domain != null) {
-                VpnState.record(domain, answer, latency);
+            String domain = question != null ? question.name
+                    : DnsWire.questionName(query.payload, query.payload.length);
+            if (!localNoData) {
+                List<String> ips = DnsWire.extractIPv4(response, response.length);
+                String answer;
+                if (!ips.isEmpty()) {
+                    answer = ips.get(0);
+                } else if (DnsWire.rcode(response, response.length) == 0) {
+                    answer = "无 A 记录";
+                } else {
+                    answer = "解析失败";
+                }
+                if (answerSource != null) {
+                    answer = answerSource + " · " + answer;
+                }
+                int latency = (int) Math.max(0L, SystemClock.elapsedRealtime() - start);
+                if (domain != null) {
+                    VpnState.record(domain, answer, latency);
+                }
             }
         } catch (Throwable e) {
             CrashLog.mark(this, "vpn:reply error " + describe(e));

@@ -15,4 +15,12 @@ public class VpnCompatTest {
         assertTrue(GitDnsVpnService.supportsMetered(29));
         assertTrue(GitDnsVpnService.supportsMetered(34));
     }
+
+    @Test
+    public void ipv4OnlyTunnelAnswersAaaaAndHttpsLocally() {
+        assertTrue(GitDnsVpnService.isLocalNoDataType(28)); // AAAA
+        assertTrue(GitDnsVpnService.isLocalNoDataType(65)); // HTTPS/SVCB
+        assertFalse(GitDnsVpnService.isLocalNoDataType(1)); // A
+        assertFalse(GitDnsVpnService.isLocalNoDataType(16)); // TXT
+    }
 }
