@@ -26,14 +26,12 @@ import android.widget.TextView;
 import androidx.core.content.ContextCompat;
 
 import com.gitpocket.app.R;
-import com.gitpocket.app.core.AppPrefs;
 import com.gitpocket.app.core.GitHubLinks;
 import com.gitpocket.app.core.NetworkUtils;
 import com.gitpocket.app.core.RecordItem;
 import com.gitpocket.app.core.RecordStore;
 import com.gitpocket.app.core.ThemeColors;
 import com.gitpocket.app.core.Ui;
-import com.gitpocket.app.dns.DohProvider;
 import com.gitpocket.app.ui.widgets.BrandMarkView;
 import com.gitpocket.app.ui.widgets.ConnectionOrbView;
 import com.gitpocket.app.ui.widgets.GlassCardView;
@@ -43,7 +41,7 @@ import com.gitpocket.app.vpn.VpnState;
 
 import java.util.List;
 
-/** Launchpad: brand header, one-tap DNS acceleration console, search, quick tiles, recent pages. */
+/** Launchpad: brand header, one-tap WARP global acceleration console, search, quick tiles, recent pages. */
 public class HomeView extends ScrollView implements VpnState.Listener {
     public interface Host {
         void openUrl(String url);
@@ -126,7 +124,7 @@ public class HomeView extends ScrollView implements VpnState.Listener {
         heroTop.addView(orb, new LinearLayout.LayoutParams(Ui.dp(context, 70), Ui.dp(context, 70)));
 
         LinearLayout heroText = Ui.column(context);
-        TextView eyebrow = Ui.text(context, "直连加速", 10.5f, tc.accent, true);
+        TextView eyebrow = Ui.text(context, "全局加速", 10.5f, tc.accent, true);
         eyebrow.setLetterSpacing(0.14f);
         heroText.addView(eyebrow);
         tvTitle = Ui.bold(context, "一键直连 GitHub", 19f, tc.textPrimary);
@@ -157,7 +155,7 @@ public class HomeView extends ScrollView implements VpnState.Listener {
         hero.addView(chips, chipsLp);
 
         btnConnect = new GradientPillButton(context);
-        btnConnect.setText("一键开启直连加速");
+        btnConnect.setText("一键开启全局加速");
         btnConnect.setOnClickListener(v -> {
             if (VpnState.isRunning()) {
                 host.requestAcceleration(false, null);
@@ -373,27 +371,27 @@ public class HomeView extends ScrollView implements VpnState.Listener {
         ThemeColors tc = ThemeColors.get(c);
         boolean active = VpnState.isRunning();
         orb.setActive(active);
-        String providerName = DohProvider.fromId(AppPrefs.getProviderId(c)).displayName;
+        String providerName = "WARP 全局加速";
         if (active && VpnState.getProviderName() != null && !VpnState.getProviderName().isEmpty()) {
             providerName = VpnState.getProviderName();
         }
-        tvTitle.setText(active ? "直连加速运行中" : "一键直连 GitHub");
+        tvTitle.setText(active ? "全局加速运行中" : "一键直连 GitHub");
         String vpnError = VpnState.getErrorMessage();
         if (active) {
-            tvSub.setText("仅接管 DNS 解析，网页与下载仍走本机网络");
+            tvSub.setText("全部网页与下载流量正在经 WARP 加密隧道转发");
             tvSub.setTextColor(tc.textSecondary);
         } else if (vpnError != null && !vpnError.isEmpty()) {
             tvSub.setText("启动失败：" + vpnError);
             tvSub.setTextColor(tc.warning);
         } else {
-            tvSub.setText("HTTPS 加密解析，避开 DNS 污染，不代理网页");
+            tvSub.setText("真正的全局加密隧道，GitHub 稳定直连");
             tvSub.setTextColor(tc.textSecondary);
         }
         btnConnect.setPrimary(!active);
-        btnConnect.setText(active ? "断开直连加速" : "一键开启直连加速");
+        btnConnect.setText(active ? "断开全局加速" : "一键开启全局加速");
 
         if (active) {
-            tvHeaderPill.setText("● 直连中");
+            tvHeaderPill.setText("● 全局加速");
             tvHeaderPill.setTextColor(tc.success);
             tvHeaderPill.setBackground(Ui.round(tc.successSoft, Ui.dpF(c, 16), Ui.dp(c, 1), Ui.alpha(tc.success, 0.28f)));
         } else {
@@ -402,17 +400,8 @@ public class HomeView extends ScrollView implements VpnState.Listener {
             tvHeaderPill.setBackground(Ui.round(tc.chipFill, Ui.dpF(c, 16), Ui.dp(c, 1), tc.glassStrokeSoft));
         }
 
-        setChip(tvChipProvider, R.drawable.ic_shield, providerName + " · 加密解析", tc.accent);
-        long count = VpnState.getResolvedCount();
-        String stats;
-        if (active) {
-            stats = "已解析 " + count + " 次";
-            if (count > 0) {
-                stats += " · " + VpnState.getLastLatencyMs() + " ms";
-            }
-        } else {
-            stats = "仅 DNS · 不绕路";
-        }
+        setChip(tvChipProvider, R.drawable.ic_shield, active ? providerName + " · 加密隧道" : "WARP 全局隧道", tc.accent);
+        String stats = active ? "全部流量已接管" : "未开启 · 直连网络";
         setChip(tvChipStats, R.drawable.ic_bolt, stats, active ? tc.success : tc.accent);
     }
 

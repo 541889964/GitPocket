@@ -7,15 +7,15 @@ import java.util.ArrayList;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** In-process state + live counters shared between the DNS service and UI. */
+/** In-process state shared between the WARP acceleration service and UI. */
 public final class VpnState {
     public interface Listener {
         void onVpnStateChanged();
     }
 
     private static volatile boolean running = false;
-    private static volatile String providerName = "阿里 DNS";
-    private static volatile String providerId = "ali";
+    private static volatile String providerName = "WARP 全局加速";
+    private static volatile String providerId = "warp";
     private static volatile String errorMessage = null;
     private static volatile String lastDomain = "";
     private static volatile String lastAnswer = "";
@@ -76,7 +76,7 @@ public final class VpnState {
 
     public static void setRunning(String name, String id) {
         running = true;
-        providerName = name == null ? "加密 DNS" : name;
+        providerName = name == null ? "WARP 全局加速" : name;
         providerId = id == null ? "" : id;
         errorMessage = null;
         lastDomain = "";
@@ -93,7 +93,7 @@ public final class VpnState {
 
     public static void setError(String message) {
         running = false;
-        errorMessage = message == null ? "直连加速初始化失败" : message;
+        errorMessage = message == null ? "全局加速初始化失败" : message;
         dispatchNow();
     }
 
@@ -149,8 +149,8 @@ public final class VpnState {
     /** Test hook. */
     public static void resetForTest() {
         running = false;
-        providerName = "阿里 DNS";
-        providerId = "ali";
+        providerName = "WARP 全局加速";
+        providerId = "warp";
         errorMessage = null;
         lastDomain = "";
         lastAnswer = "";

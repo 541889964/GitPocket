@@ -24,18 +24,19 @@ import com.gitpocket.app.core.GitHubLinks;
 import com.gitpocket.app.core.NetworkUtils;
 import com.gitpocket.app.core.ThemeColors;
 import com.gitpocket.app.core.Ui;
-import com.gitpocket.app.dns.DohProvider;
 import com.gitpocket.app.ui.widgets.BrandMarkView;
 import com.gitpocket.app.ui.widgets.GlassCardView;
 import com.gitpocket.app.ui.widgets.SegmentedView;
 import com.gitpocket.app.ui.widgets.ToggleView;
+import com.gitpocket.app.vpn.VpnState;
+import com.gitpocket.app.vpn.WarpStore;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.Arrays;
 
 /** Settings grouped into a few calm glass cards: appearance, acceleration, downloads, data, about. */
 public class SettingsView extends ScrollView {
-    public static final String VERSION_NAME = "1.0.4";
+    public static final String VERSION_NAME = "1.1.0";
 
     public interface Host {
         void applyTheme(int mode);
@@ -131,9 +132,9 @@ public class SettingsView extends ScrollView {
         // ---------- Direct acceleration ----------
         GlassCardView direct = addCard(12);
         tvProviderValue = Ui.text(context, "", 12.5f, tc.textSecondary, true);
-        LinearLayout providerRow = addSettingRow(direct, R.drawable.ic_shield, "DNS 解析服务",
-                "双线并发自动选最快线路，HTTPS 加密解析", buildValueWithChevron(tvProviderValue), null, true);
-        providerRow.setOnClickListener(v -> showProviderDialog());
+        LinearLayout providerRow = addSettingRow(direct, R.drawable.ic_shield, "加速线路",
+                "Cloudflare WARP 全局加密隧道", buildValueWithChevron(tvProviderValue), null, true);
+        providerRow.setOnClickListener(v -> showWarpDialog());
         addDivider(direct);
         LinearLayout diagRow = addSettingRow(direct, R.drawable.ic_trending, "网络体检",
                 "检测系统与加密 DNS、GitHub 连通性", buildChevronOnly(), null, true);
@@ -146,7 +147,7 @@ public class SettingsView extends ScrollView {
                 buildChevronOnly(), null, true);
         logRow.setOnClickListener(v -> showDiagnosticsLog());
         addInfoBox(direct, R.drawable.ic_shield,
-                "直连加速只接管全机 DNS 解析，不代理网页与下载流量。解析采用阿里 DNS + DNSPod 双线并发竞速，自动选用最快结果，并内置本地缓存、热点域名预取与失败自动切换，让网页首次打开也更快。开启后状态栏会出现 VPN 标识，这是 Android 的系统要求。若系统开启了「私人 DNS」，请设为关闭或自动，否则可能绕过加速。");
+                "开启全局加速后，设备的所有网络流量（包括内置浏览器、GitHub API、文件下载及其他应用）都会经 Cloudflare WARP 的 WireGuard 加密隧道转发，可实际解决 GitHub 打不开、加载慢的问题。开启时状态栏会出现 VPN 标识，这是 Android 的系统要求；关闭加速后立即恢复本机直连。本应用不会记录或上传你的账号、Cookie 或浏览内容。");
 
         // ---------- Downloads ----------
         GlassCardView downloads = addCard(12);
@@ -360,7 +361,7 @@ public class SettingsView extends ScrollView {
         toggleAutoTranslate.setChecked(AppPrefs.isAutoTranslateEnabled(c), false);
         boolean enabled = AppPrefs.isGatewayEnabled(c);
         toggleGateway.setChecked(enabled, false);
-        tvProviderValue.setText(DohProvider.fromId(AppPrefs.getProviderId(c)).displayName);
+        tvProviderValue.setText("自动选线");
         tvGatewayValue.setText(GitHubLinks.displayUrl(AppPrefs.getGatewayUrl(c)));
         rowGateway.setAlpha(enabled ? 1f : 0.52f);
     }
@@ -403,24 +404,23 @@ public class SettingsView extends ScrollView {
         }
     }
 
-    private void showProviderDialog() {
+    private void showWarpDialog() {
         Context c = getContext();
-        String[] names = DohProvider.displayNames();
-        int checked = DohProvider.indexOf(AppPrefs.getProviderId(c));
-        AlertDialog dialog = new MaterialAlertDialogBuilder(c)
-                .setTitle("DNS 解析服务")
-                .setSingleChoiceItems(names, checked, (d, which) -> {
-                    DohProvider provider = DohProvider.values()[which];
-                    AppPrefs.setProviderId(c, provider.id);
-                    refreshValues();
-                    host.onProviderChanged(provider.id);
-                    d.dismiss();
-                })
-                .setNegativeButton("取消", null)
-                .show();
-        if (dialog.getButton(AlertDialog.BUTTON_NEGATIVE) != null) {
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(ThemeColors.get(c).textSecondary);
+        if (c == null) {
+            return;
         }
+        new MaterialAlertDialogBuilder(c)
+                .setTitle("加速线路")
+                .setMessage("全局加速使用 Cloudflare WARP 免费节点，自动在 1701 / 4500 / 500 / 2408 等端口间切换，并验证流量是否真正经过 WARP 隧道。\n\n如果一直无法连接，可重置线路：应用会重新注册一个免费 WARP 设备，并重新尝试全部入口。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("重置线路", (d, w) -> {
+                    WarpStore.clear(c);
+                    refreshValues();
+                    boolean wasRunning = VpnState.isRunning();
+                    host.onProviderChanged("warp");
+                    NetworkUtils.toast(c, wasRunning ? "正在重置线路并重连" : "已重置加速线路，下次开启会重新注册");
+                })
+                .show();
     }
 
     private void showGatewayDialog() {

@@ -47,7 +47,7 @@ import com.gitpocket.app.ui.RecordsView;
 import com.gitpocket.app.ui.SettingsView;
 import com.gitpocket.app.ui.widgets.AuroraBackgroundView;
 import com.gitpocket.app.ui.widgets.BottomNavView;
-import com.gitpocket.app.vpn.GitDnsVpnService;
+import com.gitpocket.app.vpn.GitVpnService;
 import com.gitpocket.app.vpn.VpnState;
 
 /** Single-activity shell: hosts the four main screens, the browser and the DNS-only VPN flow. */
@@ -93,7 +93,7 @@ public class MainActivity extends AppCompatActivity implements
                 } else {
                     pendingVpnConsent = null;
                     accelDesired = false;
-                    NetworkUtils.toast(this, "未授予 VPN 权限，无法开启直连加速");
+                    NetworkUtils.toast(this, "未授予 VPN 权限，无法开启全局加速");
                 }
             });
 
@@ -449,17 +449,17 @@ public class MainActivity extends AppCompatActivity implements
         if (!VpnState.isRunning() || !accelDesired) {
             return;
         }
-        NetworkUtils.toast(this, "正在切换 DNS 服务并重启直连加速");
+        NetworkUtils.toast(this, "正在重置 WARP 线路并重新连接");
         final int token = ++providerRestartToken;
         try {
-            startService(new Intent(this, GitDnsVpnService.class).setAction(GitDnsVpnService.ACTION_STOP));
+            startService(new Intent(this, GitVpnService.class).setAction(GitVpnService.ACTION_STOP));
         } catch (Exception ignored) {
         }
         mainHandler.postDelayed(() -> {
             if (token == providerRestartToken && accelDesired && !isFinishing() && !isDestroyed()) {
                 startVpnService();
             }
-        }, 550);
+        }, 700);
     }
 
     @Override
@@ -557,7 +557,7 @@ public class MainActivity extends AppCompatActivity implements
     }
 
     // ---------------------------------------------------------------------------------------------
-    // DNS-only VPN control
+    // Full-tunnel WARP VPN control
     // ---------------------------------------------------------------------------------------------
 
     private void handleAcceleration(boolean enable, Runnable onEnabled) {
@@ -625,21 +625,21 @@ public class MainActivity extends AppCompatActivity implements
 
     private void startVpnService() {
         try {
-            Intent start = new Intent(this, GitDnsVpnService.class).setAction(GitDnsVpnService.ACTION_START);
+            Intent start = new Intent(this, GitVpnService.class).setAction(GitVpnService.ACTION_START);
             ContextCompat.startForegroundService(this, start);
         } catch (Exception e) {
             accelDesired = false;
             String msg = e.getMessage() == null ? "系统限制" : e.getMessage();
-            NetworkUtils.toast(this, "无法启动直连加速：" + msg);
+            NetworkUtils.toast(this, "无法启动全局加速：" + msg);
         }
     }
 
     private void stopVpnService() {
         try {
-            startService(new Intent(this, GitDnsVpnService.class).setAction(GitDnsVpnService.ACTION_STOP));
+            startService(new Intent(this, GitVpnService.class).setAction(GitVpnService.ACTION_STOP));
         } catch (Exception e) {
             try {
-                stopService(new Intent(this, GitDnsVpnService.class));
+                stopService(new Intent(this, GitVpnService.class));
             } catch (Exception ignored) {
             }
             VpnState.setStopped();

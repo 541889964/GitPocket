@@ -41,16 +41,12 @@
         </activity>
 
         <service
-            android:name=".vpn.GitDnsVpnService"
-            android:exported="true"
-            android:foregroundServiceType="specialUse"
-            android:permission="android.permission.BIND_VPN_SERVICE">
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
+            android:name=".vpn.GitVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="dns_over_https_vpn" />
+                android:value="warp_full_tunnel_vpn" />
         </service>
     </application>
 

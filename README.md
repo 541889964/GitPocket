@@ -2,9 +2,9 @@
 
 轻量、直连、无广告的安卓端 GitHub 浏览器与仓库管理工具。原生 Java + 手写自绘控件，支持 Android 8.0（API 26）及以上。
 
-> 不仅是一个 GitHub 网页壳：内置**仅接管 DNS 的 DoH 加密解析**来避开常见的 DNS 污染，还可以**登录自己的 GitHub 账号，直接管理仓库、上传文件**，并且内置**英译中翻译**（整页 / 选中文字 / 独立文本翻译）。网页与下载流量不会被代理。
+> 不仅是一个 GitHub 网页壳：内置基于 **Cloudflare WARP + WireGuard 的真正全局加密隧道**，把整台设备的全部网络流量代理出去，解决 GitHub 打不开、加载慢的问题；还可以**登录自己的 GitHub 账号，直接管理仓库、上传文件**，并且内置**英译中翻译**（整页 / 选中文字 / 独立文本翻译）。
 
-当前版本：**v1.0.4**（versionCode 5）。
+当前版本：**v1.1.0**（versionCode 6）。
 
 ## 功能
 
@@ -19,15 +19,16 @@
   - 新建仓库（可选私有，自动初始化 README）、切换仓库公开 / 私有、删除仓库（需要 `delete_repo` 权限）。
   - 浏览仓库目录与文件；支持**多选上传文件**（单个文件上限 20 MB，同名覆盖前确认），**在线新建文本文件**，**删除文件**，点击文件在浏览器中打开。
   - GitHub 处理可见性切换时存在的异步锁定（`422` / `403 Repository has been locked`）会自动重试并轮询结果，不需要手动狂点刷新。
-- **一键直连加速（v1.0.4 全面提速）**：Android `VpnService` 仅拦截 DNS 请求，通过 HTTPS（DoH）解析并支持固定 IP 引导，避免 DNS 污染导致 GitHub 打不开。
-  - **双线并发竞速**：以你选择的 DNS 为主线路，同时接入阿里 DNS 与 DNSPod 备用线路；主线路约 160 ms 未返回就并行启动下一条，谁先返回有效结果就用谁，失败线路自动冷却 30 秒并排到后面。
-  - **热点域名预取 + 本地缓存**：开启加速后后台并行预取 GitHub 常用域名（github.com、api.github.com、raw / avatars / codeload 等 14 个）并预热 TLS；缓存容量提升到 1024 条，同一域名并发查询自动合并，过期记录支持先返回再后台刷新。
-  - **减少无效等待**：IPv4 专线隧道对 AAAA / HTTPS 查询直接本地返回 NODATA，不再浪费两次加密往返；DoH 全部不可用时自动用阿里 / DNSPod 明文 DNS 快速兜底。
+- **全局加速（v1.1.0 全新实现：Cloudflare WARP + WireGuard 全隧道）**：不再只是改 DNS，而是真正把整台设备的全部流量（内置浏览器、GitHub API、文件下载以及其他 App）经 WireGuard 加密隧道转发到 Cloudflare WARP 出口，退出即恢复本机直连。
+  - **免配置自动注册**：首次开启自动向 Cloudflare 注册一个免费 WARP 设备，生成并保存 WireGuard 密钥，不需要自备节点、账号或代理软件。
+  - **自动选线 + 真实连通性校验**：按「上次成功线路 → 1701 → 4500 → 500 → 2408」优先尝试入口，并在多个 WARP 边缘 IP 间回退；每次建隧道后访问 Cloudflare 自己的 `1.1.1.1/cdn-cgi/trace` 校验 `warp=on`，只有流量确实经过 WARP 才会显示成功，绝不把直连当加速。
+  - **测速与稳定性优化**：单次探测 5 秒快速失败并立即切换下一条线路；隧道启用 25 秒 keepalive、1280 MTU、WARP DNS（1.1.1.1 / 1.0.0.1）与 IPv4 + IPv6 全路由；注册请求优先 DoH 解析并自动回退系统 DNS、失败自动重试一次。
+  - **安全与可恢复**：WARP 配置（含设备私钥）使用 Android Keystore AES-256-GCM 加密存放；系统或其他 VPN 中断连接时会自动检测并提示；可在「设置 → 加速线路 → 重置线路」重新注册设备并重连。
 - **轻量 GitHub 启动台**：搜索仓库 / 用户 / Issue，快捷进入 Trending、Explore、Star、Issue、PR、通知；最近访问自动记录。
 - **内置多标签浏览器**：最多 8 个标签并自动恢复；前进 / 后退、刷新、桌面版 UA、收藏、历史、分享、外部浏览器打开、深色网页适配、文件上传、新窗口 / 弹窗支持。
 - **下载加速网关（可选，默认关闭）**：将 Release、Raw、Archive 文件经用户可配置的下载网关下载，网页与登录仍保持直连；内置下载记录与重试。
-- **网络体检与诊断日志**：一键并行检测系统 DNS、加密 DNS、GitHub HTTPS 与 raw.githubusercontent.com 连通性；「设置 → 诊断日志」在本机记录 VPN 启动步骤与未捕获异常堆栈，便于定位闪退（不会上传到任何服务器）。
-- **记录与隐私**：收藏 / 历史 / 下载记录仅保存在本机，无广告、无统计；GitHub Token 使用 Android Keystore 中不可导出的 AES-256-GCM 密钥加密后存放，不写入日志，也不会上传到第三方；`allowBackup=false`。
+- **网络体检与诊断日志**：一键并行检测系统 DNS、GitHub 域名解析（加密 DNS）、GitHub HTTPS 与 raw.githubusercontent.com 连通性；即使域名解析失败也可直接尝试开启全局加速。「设置 → 诊断日志」在本机记录 VPN / WARP 启动步骤与未捕获异常堆栈，便于定位闪退（不会上传到任何服务器）。
+- **记录与隐私**：收藏 / 历史 / 下载记录仅保存在本机，无广告、无统计；GitHub Token 与 WARP 设备配置均使用 Android Keystore 中不可导出的 AES-256-GCM 密钥加密后存放，不写入日志，也不会上传到第三方；`allowBackup=false`。
 - **界面**：浅色 / 深色 / 跟随系统，Aurora 渐变 + 玻璃卡片风格，底部四个 Tab：首页 / 仓库 / 记录 / 设置。
 
 ## 界面
@@ -48,7 +49,7 @@
 
 ## 使用说明
 
-1. 安装 `GitPocket-v1.0.4.apk`（Android 8.0+）。
+1. 安装 `GitPocket-v1.1.0.apk`（Android 8.0+，支持 arm64-v8a 与 armeabi-v7a）。
 2. **登录 GitHub 并管理仓库**：
    - 打开底部「仓库」Tab → 点击「使用 Token 登录」。
    - 点击「1. 去 GitHub 创建 Token（自动勾选权限）」，页面会预填 `repo, read:user, delete_repo` 权限（Classic Token 推荐）。如果你不需要在 App 内删除仓库，可以在 GitHub 页面取消勾选 `delete_repo`；之后删除仓库会提示权限不足。
@@ -57,12 +58,11 @@
    - 登录成功后即可在仓库列表点进任意仓库：**上传文件**（可多选，单个文件 ≤ 20 MB，同名文件会先确认再覆盖）、**新建文件**（文本内容在线编辑）、**删除文件**（右侧删除图标）、以及右上角「更多」中的浏览器打开、复制链接、切换公开 / 私有、删除仓库。
    - 仓库可见性切换由 GitHub 异步处理，通常需要几秒；App 会自动等待并刷新结果。若提示正在处理，请稍等片刻后再操作。
    - 退出登录会在「仓库」页账号卡片右侧点击「退出」，本机加密保存的 Token 会被删除。
-3. **直连加速**：
-   - 在首页点「一键开启直连加速」，首次会弹出 Android 的 VPN 授权提示，选择允许。
-   - 状态栏会显示 VPN 图标，这是 Android 对 VPN 服务的强制要求；GitPocket **只解析 DNS**，不转发、不记录你的网页与下载流量。
-   - 连接成功后会立即在后台预取 GitHub 常用域名，首次打开 GitHub 页面通常直接命中缓存；一般无需手动切换 DNS 线路。
-   - 如系统开启了「私人 DNS」，请在系统设置中设为「关闭」或「自动」，否则可能绕过加速。
-   - 如果开启加速时仍然闪退：重新打开 App → 「设置 → 诊断日志」→「复制」，把日志反馈到 GitHub Issues。日志只包含设备型号、系统版本、VPN 启动步骤和异常堆栈，不含 Token 或浏览内容。
+3. **全局加速**：
+   - 在首页点「一键开启全局加速」，首次会弹出 Android 的 VPN 授权提示，选择允许。首次连接需要注册 WARP 设备，通常 1–3 秒；随后自动建立隧道并校验出口，状态栏会出现 VPN 图标（Android 对 VPN 的强制要求）。
+   - 连接成功后，整台设备的流量都会经 WARP 加密隧道转发，内置浏览器、GitHub API、文件上传下载以及其他 App 都能正常访问 GitHub；通知栏会显示当前使用的 WARP 入口，可直接点「断开」。
+   - 由于 Android 同一时间只允许一个 VPN，开启全局加速期间无法同时使用其他 VPN / 代理类 App；关闭加速后立即恢复本机直连。
+   - 如果提示连接失败：App 已自动尝试 7 条线路。可切换到其他网络（如 Wi-Fi / 移动数据）重试，或到「设置 → 加速线路 → 重置线路」重新注册 WARP 设备；仍失败可查看「设置 → 诊断日志」→「复制」反馈到 GitHub Issues（日志只包含设备型号、系统版本、WARP 启动步骤和异常堆栈，不含 Token、私钥或浏览内容）。
 4. **翻译英文内容**：
    - 在网页中点击地址栏右侧圆形「译」按钮翻译整页（翻译中底部会出现进度条，可点「取消」）；翻译完成后按钮变为实心高亮，再点「译」恢复英文原文。
    - 长按选中网页里的英文文字，在系统浮动菜单中点击「翻译」查看中文译文。
@@ -70,18 +70,18 @@
    - 需要打开英文页面自动翻译时，在「设置 → 翻译」开启「自动翻译英文页面」。
 5. 在首页搜索框输入仓库、用户名、Issue 关键词或完整网址即可浏览；也可从六个快捷入口进入常见页面。
 6. 可选：在「设置 → 下载加速」开启网关，默认 `https://gh-proxy.com/`，可填写自建网关（必须为 `https://`）。
-7. 网络异常时可在「设置 → 网络体检」查看具体是系统 DNS、加密 DNS 还是 GitHub HTTPS 不通。
+7. 网络异常时可在「设置 → 网络体检」查看具体是系统 DNS、GitHub 域名解析还是 GitHub HTTPS 不通；体检结果不影响开启全局加速。
 
 ## 权限
 
 | 权限 | 用途 |
 | --- | --- |
-| `INTERNET` / `ACCESS_NETWORK_STATE` | 浏览器、GitHub API 与 DNS 解析、网络状态判断 |
-| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | 加速时保持前台 VPN 服务 |
+| `INTERNET` / `ACCESS_NETWORK_STATE` | 浏览器、GitHub API、WARP 注册与隧道探测、网络状态判断 |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | 全局加速期间保持前台服务与状态通知 |
 | `POST_NOTIFICATIONS` | Android 13+ 显示加速状态通知（拒绝后仍可继续使用） |
 | `WRITE_EXTERNAL_STORAGE`（≤ Android 9） | 保存下载文件 |
 
-GitHub Token 加密使用 Android Keystore，不需要额外权限；上传文件使用系统文件选择器，不需要存储权限。
+全局加速通过 Android 标准 `VpnService` 授权弹窗获取权限（WireGuard 库自带的服务声明了 `BIND_VPN_SERVICE`，仅系统可绑定）；GitHub Token 与 WARP 配置加密使用 Android Keystore，不需要额外权限；上传文件使用系统文件选择器，不需要存储权限。
 
 ## 构建
 
@@ -104,7 +104,7 @@ keyPassword=***
 
 然后执行 `./gradlew assembleRelease`，产物位于 `app/build/outputs/apk/release/app-release.apk`。
 
-> v1.0.1 起 Release 暂时关闭了 R8 / 资源压缩（`minifyEnabled false` / `shrinkResources false`），以排除混淆变量并方便对照诊断闪退；代价是安装包略大于 v1.0.0。
+> v1.1.0 起引入 `com.wireguard.android:tunnel:1.0.20260102`（内嵌 Go 版 WireGuard 原生库），`ndk.abiFilters` 仅保留 `arm64-v8a` 与 `armeabi-v7a` 以控制体积；x86 模拟器不在支持范围内。Release 仍暂时关闭 R8 / 资源压缩（`minifyEnabled false` / `shrinkResources false`）。
 
 ## 测试
 
@@ -116,7 +116,8 @@ keyPassword=***
 - `CoreAndroidTest`：链接归一化、记录存储、偏好设置等（11 项）
 - `GitHubClientTest`：GitHub 用户 / 仓库 / 文件列表 JSON 解析、URL 编码、AuthStore 非敏感字段（7 项）
 - `TranslateEngineTest`：翻译术语表、批量去重与缓存、Edge 主服务、MyMemory / Google 回退与冷却、全失败提示、分块与进度、异步主线程回调、内置 JS 资源打包（8 项）
-- `VpnCompatTest`：Android 版本兼容回归测试，确认 `setMetered` 仅在 API 29+ 调用、AAAA / HTTPS 本地 NODATA（2 项）
+- `WarpTest`：WARP 配置解析、注册请求体、候选入口排序与数量上限、全隧道路由 / DNS / MTU / keepalive 校验、`warp=on` 出口判断、配置加密载荷打包与本地存取（8 项）
+- `WarpLiveTest`：可选的**真实 WARP 注册冒烟测试**，设置 `GITPOCKET_LIVE_WARP=1` 后运行，用生产 `WarpClient` 实际注册免费 WARP 设备并生成 WireGuard 配置；未设置时自动跳过。
 - `DohLiveTest`：可选的**真实网络 DoH 加速测试**，设置 `GITPOCKET_LIVE_DNS=1` 后运行，测量生产客户端冷解析、缓存命中与 TLS 复用耗时；未设置时自动跳过。
 - `MainUiTest`：Robolectric 界面冒烟测试、四个 Tab 切换、登录面板与诊断日志入口、首页 / 菜单翻译入口与文本翻译弹层、浅色 / 深色截图（10 项）
 - `RepoSnapshotTest`：注入示例数据渲染已登录仓库列表 / 详情并生成截图（1 项）
@@ -127,6 +128,7 @@ keyPassword=***
 GITPOCKET_LIVE_TOKEN="$(cat ~/.ci_pat)" ./gradlew testDebugUnitTest --tests com.gitpocket.app.github.GitHubLiveApiTest
 GITPOCKET_LIVE_TRANSLATE=1 ./gradlew testDebugUnitTest --tests com.gitpocket.app.translate.TranslateLiveTest
 GITPOCKET_LIVE_DNS=1 ./gradlew testDebugUnitTest --tests com.gitpocket.app.dns.DohLiveTest
+GITPOCKET_LIVE_WARP=1 ./gradlew testDebugUnitTest --tests com.gitpocket.app.vpn.WarpLiveTest
 ```
 
 运行完整的离线单元测试（`TranslateLiveTest` 与 `GitHubLiveApiTest` 自动跳过）：
@@ -138,6 +140,15 @@ GITPOCKET_LIVE_DNS=1 ./gradlew testDebugUnitTest --tests com.gitpocket.app.dns.D
 > 如果测试环境经过 TLS 代理，需要让测试 JVM 信任系统 CA（例如 `JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts"`）。
 
 ## 更新日志
+
+### v1.1.0
+
+- **彻底替换加速核心**：删除仅接管 DNS 的旧 `GitDnsVpnService`，改用 **Cloudflare WARP + WireGuard 全隧道**（`GitVpnService` 协调前台服务 + WireGuard `GoBackend`）。开启后整台设备的全部流量经加密隧道从 WARP 出口转发，真正解决 GitHub 打不开、加载慢的问题。
+- 首次开启自动注册免费 WARP 设备并保存 WireGuard 配置；按「上次成功线路 → 1701 → 4500 → 500 → 2408」优先尝试，并在 `162.159.192.10`、`162.159.192.1`、`162.159.195.10` 等入口间自动回退。
+- 每条隧道建立后请求 `https://1.1.1.1/cdn-cgi/trace` 校验 `warp=on` 才宣告成功；探测超时缩短至 5 秒，失败立即切换下一条线路，最多 7 条。
+- 注册请求优先 DoH 解析并自动回退系统 DNS，失败自动重试一次；WARP 配置使用 Android Keystore AES-256-GCM 加密保存（兼容任意 IV 长度并支持不可用时的安全降级）。
+- 首页、设置页、网络体检与通知文案全面改为「全局加速」；设置页新增「加速线路 → 重置线路」，可重新注册并重连；系统或其他 VPN 中断隧道时自动检测提示。
+- 版本号升级至 `1.1.0`（versionCode 6）；新增 `WarpTest`（8 项）与真实注册 `WarpLiveTest`，移除已废弃的 `VpnCompatTest`。
 
 ### v1.0.4
 
@@ -177,18 +188,19 @@ GITPOCKET_LIVE_DNS=1 ./gradlew testDebugUnitTest --tests com.gitpocket.app.dns.D
 
 ## 已知限制
 
-- 本项目在无真机的云环境中开发；v1.0.4 在云端完成了真实网络 DoH 解析实测，但 VPN 路由、预取与各厂商 ROM 兼容性仍需在实体手机上确认；v1.0.3 已根据真机截图修复 Android 8 / 9 上 `VpnService.Builder.setMetered` 引发的加速失败问题，并排查修复了其他高版本 API 兼容问题，但 VPN 授权、前台服务保活与各厂商 ROM 兼容性仍需在实体手机上进一步确认。若开启加速仍有异常，请通过「设置 → 诊断日志」反馈。
+- 本项目在无真机的云环境中开发；v1.1.0 的 WARP 协议已用 Go WireGuard 实现在云端真实网络完成注册、握手、转发与 GitHub 访问实测，安卓端使用同一协议与入口；但 Android `VpnService` 授权、GoBackend 原生库在各厂商 ROM 上的表现、前台服务保活以及用户所在运营商网络对 WARP UDP 端口的放行情况仍需在实体手机上确认。若开启全局加速仍失败，请先切换网络或「重置线路」，并通过「设置 → 诊断日志」反馈。
 - 翻译功能同样尚未在真机上人工验收：整页翻译依赖 WebView 执行 JS 替换可见文本节点（不改网页源代码，不影响登录和表单提交，但极少数动态刷新内容的页面可能需要重新点「译」）；代码块、命令行和文件名会保持英文；单页最多翻译约 600 段 / 60000 字符，超出会提示只翻译前面内容；长按选区翻译依赖系统 WebView 的浮动工具栏菜单。
 - 翻译服务使用公开的免鉴权接口（Microsoft Edge 翻译为首选，MyMemory / Google 为备用），并非官方合作接口，没有可用性承诺，未来可能变更或限流；App 已内置回退与冷却机制，如果全部服务不可用会提示「翻译服务暂时不可用，请检查网络后重试」。
 - 仓库管理使用 GitHub REST API，受 GitHub 速率限制（认证用户每小时 5000 次）；上传单个文件上限 20 MB（受 GitHub Contents API 与内存限制）。暂不支持读取或编辑二进制文件内容、合并 PR、管理 Issues 等高级操作。
 - 细粒度 Token 的仓库访问范围与权限取决于你在 GitHub 上的选择；若操作提示权限不足，请换用带有 `repo, read:user, delete_repo` 的 Classic Token。删除仓库必须要有 `delete_repo` 权限。
-- DNS-only 方案可解决域名解析被污染的问题；v1.0.4 已把 DNS 解析优化到毫秒级（云端两次实测生产客户端冷解析约 0.58–0.71 秒、缓存命中 0–2 ms、TLS 复用后新域名约 48–56 ms），但它无法突破运营商对 GitHub IP 的封锁或严重限速，若所在网络对 GitHub IP 限速仍需网络层代理，本应用不提供该能力。
+- 全局加速依赖 Cloudflare 提供的免费 WARP 服务（非本项目可控）：部分网络可能完全封锁 UDP 端口导致 7 条线路都无法握手；WARP 出口通常在境外，访问延迟会高于直连可达的网络。若无法连接可更换网络或重置线路后重试。
+- 全局加速通过 Android VPN 接管全部流量，开启时会与其他 VPN / 代理类 App 互斥；Android 8.0 以下系统不受支持；仅提供 `arm64-v8a` 与 `armeabi-v7a` 原生库。
 - 下载加速网关为第三方公共服务，可用性和速度不受本项目控制，建议需要时替换为自建网关。
 - 请遵守所在地区的法律法规与 GitHub 服务条款。
 
 ## 免责声明
 
-本项目为独立开发的学习与效率工具，与 GitHub, Inc. 无任何关联。GitHub 是 GitHub, Inc. 的商标。
+本项目为独立开发的学习与效率工具，与 GitHub, Inc.、Cloudflare, Inc. 均无任何关联。GitHub 是 GitHub, Inc. 的商标；Cloudflare WARP 是 Cloudflare, Inc. 提供的服务。
 
 ## License
 

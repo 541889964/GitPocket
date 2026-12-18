@@ -57,18 +57,18 @@ public final class NetworkDiagnostics {
             boolean reachable = httpsGithub.ok && httpsRaw.ok;
             if (reachable) {
                 if (!systemDns.ok && doh.ok) {
-                    headline = "开启直连加速可恢复访问";
-                    advice = "系统 DNS 解析异常，但加密 DNS 与 GitHub 连接均正常。建议开启直连加速，绕过被污染的系统 DNS。";
+                    headline = "开启全局加速可恢复访问";
+                    advice = "系统 DNS 解析异常，但 GitHub 连接正常。建议开启全局加速，通过 WARP 加密隧道稳定访问。";
                 } else {
                     headline = "GitHub 直连正常";
-                    advice = "当前网络可以正常访问 GitHub 与 Raw 文件服务。无需额外操作；开启直连加速可继续防止 DNS 污染。";
+                    advice = "当前网络可以正常访问 GitHub 与 Raw 文件服务。无需额外操作；若之后出现打不开或加载慢，可一键开启全局加速。";
                 }
             } else if (doh.ok) {
                 headline = "当前网络无法直连 GitHub";
-                advice = "加密 DNS 可用，但 HTTPS 连接 GitHub 失败。直连加速只能修复 DNS 污染；若开启后仍失败，请更换网络或检查系统时间与代理设置。";
+                advice = "DNS 解析正常，但 HTTPS 连接 GitHub 失败。开启全局加速后全部流量将经 WARP 加密隧道转发，可解决 IP 封锁与链路限速问题。";
             } else {
                 headline = "网络连接受限";
-                advice = "所选加密 DNS 也不可达。请检查当前网络，或切换 DNS 解析服务后重新检测。";
+                advice = "当前网络对 GitHub 与加密 DNS 均受限。仍可尝试开启全局加速：先连接 Cloudflare WARP，再经隧道访问 GitHub。";
             }
         }
     }

@@ -211,14 +211,14 @@ public class MainUiTest {
         View root = activity.findViewById(R.id.root);
         assertTrue(hasVisibleText(root, "GitPocket"));
         assertTrue(hasVisibleText(root, "一键直连 GitHub"));
-        assertTrue(hasVisibleText(root, "一键开启直连加速"));
+        assertTrue(hasVisibleText(root, "一键开启全局加速"));
         assertTrue(hasVisibleHint(root, "搜索 GitHub 仓库、用户、Issue"));
         assertTrue(hasVisibleText(root, "快捷入口"));
         assertTrue(hasVisibleText(root, "英译中"));
         assertTrue(hasVisibleText(root, "输入或粘贴英文，一键翻译成中文"));
         assertTrue(!hasVisibleText(root, "最近访问"));
         assertTrue(hasVisibleText(root, "普通网络"));
-        assertTrue(hasVisibleTextContaining(root, "阿里 DNS"));
+        assertTrue(hasVisibleTextContaining(root, "WARP 全局隧道"));
         assertTrue(!hasVisibleTextContaining(root, "还没有足迹"));
         // Bottom navigation labels are drawn on canvas; verify the view exists and is sized.
         BottomNavView nav = activity.findViewById(R.id.bottom_nav);
@@ -257,13 +257,13 @@ public class MainUiTest {
         layout(activity);
         assertTrue(hasVisibleText(root, "设置"));
         assertTrue(hasVisibleText(root, "主题"));
-        assertTrue(hasVisibleText(root, "DNS 解析服务"));
+        assertTrue(hasVisibleText(root, "加速线路"));
         assertTrue(hasVisibleText(root, "下载加速"));
         assertTrue(hasVisibleText(root, "网络体检"));
         assertTrue(hasVisibleText(root, "诊断日志"));
         assertTrue(hasVisibleText(root, "自动翻译英文页面"));
         assertTrue(hasVisibleText(root, "文本翻译"));
-        assertTrue(hasVisibleTextContaining(root, "只接管全机 DNS"));
+        assertTrue(hasVisibleTextContaining(root, "Cloudflare WARP"));
         shot(root, "settings");
 
         nav.selectIndex(0, true);
@@ -387,11 +387,11 @@ public class MainUiTest {
         nav.selectIndex(3, true);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        assertTrue(hasVisibleTextContaining(root, "阿里 DNS"));
+        assertTrue(hasVisibleText(root, "自动选线"));
         assertTrue(hasVisibleTextContaining(root, "gh-proxy.com"));
         assertTrue(hasVisibleText(root, "主题"));
         assertTrue(hasVisibleText(root, "纯净版"));
-        assertTrue(hasVisibleTextContaining(root, "1.0.4 · 轻量 GitHub 直连浏览器"));
+        assertTrue(hasVisibleTextContaining(root, "1.1.0 · 轻量 GitHub 直连浏览器"));
         assertTrue(hasVisibleText(root, "诊断日志"));
         assertTrue(hasVisibleText(root, "查看源代码"));
     }

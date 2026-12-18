@@ -54,7 +54,7 @@ public final class DiagnosticsSheet {
         LinearLayout header = Ui.row(activity);
         LinearLayout titleCol = Ui.column(activity);
         titleCol.addView(Ui.bold(activity, "网络体检", 20f, tc.textPrimary));
-        TextView subtitle = Ui.text(activity, "检测 github.com · " + provider.displayName + " · 双线加速", 11.5f, tc.textSecondary, false);
+        TextView subtitle = Ui.text(activity, "检测 github.com · WARP 全局加速 · 约 3–6 秒", 11.5f, tc.textSecondary, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = Ui.dp(activity, 5);
         titleCol.addView(subtitle, subLp);
@@ -102,7 +102,7 @@ public final class DiagnosticsSheet {
         LinearLayout rows = Ui.column(activity);
         rows.setPadding(Ui.dp(activity, 2), 0, Ui.dp(activity, 2), 0);
         final CheckRow rowSystem = new CheckRow(activity, "系统 DNS");
-        final CheckRow rowDoh = new CheckRow(activity, "加密 DNS · " + provider.displayName);
+        final CheckRow rowDoh = new CheckRow(activity, "GitHub 域名解析");
         final CheckRow rowHttps = new CheckRow(activity, "GitHub 网页 HTTPS");
         final CheckRow rowRaw = new CheckRow(activity, "Raw 文件服务");
         rows.addView(rowSystem.root);
@@ -126,7 +126,7 @@ public final class DiagnosticsSheet {
 
         final GradientPillButton accel = new GradientPillButton(activity);
         accel.setPrimary(true);
-        accel.setText("开启直连加速");
+        accel.setText("开启全局加速");
         LinearLayout.LayoutParams accelLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         accelLp.leftMargin = Ui.dp(activity, 10);
         buttons.addView(accel, accelLp);
@@ -138,7 +138,7 @@ public final class DiagnosticsSheet {
         final Runnable[] startRef = new Runnable[1];
         final VpnState.Listener vpnListener = () -> {
             if (VpnState.isRunning() && accel.isEnabled()) {
-                accel.setText("直连加速已开启");
+                accel.setText("全局加速已开启");
                 accel.setEnabled(false);
             }
         };
@@ -178,13 +178,10 @@ public final class DiagnosticsSheet {
                 summaryIcon.setImageResource(reachable ? R.drawable.ic_shield : R.drawable.ic_warning);
                 summaryIcon.setImageTintList(ColorStateList.valueOf(tint));
                 if (VpnState.isRunning()) {
-                    accel.setText("直连加速已开启");
-                    accel.setEnabled(false);
-                } else if (!report.doh.ok) {
-                    accel.setText("加密 DNS 不可用");
+                    accel.setText("全局加速已开启");
                     accel.setEnabled(false);
                 } else {
-                    accel.setText("开启直连加速");
+                    accel.setText("开启全局加速");
                     accel.setEnabled(true);
                 }
             });
@@ -203,7 +200,7 @@ public final class DiagnosticsSheet {
         Ui.styleSheet(dialog, true);
         VpnState.addListener(vpnListener);
         if (VpnState.isRunning()) {
-            accel.setText("直连加速已开启");
+            accel.setText("全局加速已开启");
             accel.setEnabled(false);
         }
         startRef[0].run();
