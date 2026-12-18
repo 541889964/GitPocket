@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_base">#F4F7FE</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="text_primary">#0B1220</color>
+    <color name="text_secondary">#5B6476</color>
+    <color name="accent">#2563EB</color>
+    <color name="accent_cyan">#0891B2</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="icon_bg">#2563EB</color>
+</resources>
