@@ -4,7 +4,7 @@
 
 > 不仅是一个 GitHub 网页壳：内置**仅接管 DNS 的 DoH 加密解析**来避开常见的 DNS 污染，还可以**登录自己的 GitHub 账号，直接管理仓库、上传文件**，并且内置**英译中翻译**（整页 / 选中文字 / 独立文本翻译）。网页与下载流量不会被代理。
 
-当前版本：**v1.0.2**（versionCode 3）。
+当前版本：**v1.0.3**（versionCode 4）。
 
 ## 功能
 
@@ -45,7 +45,7 @@
 
 ## 使用说明
 
-1. 安装 `GitPocket-v1.0.2.apk`（Android 8.0+）。
+1. 安装 `GitPocket-v1.0.3.apk`（Android 8.0+）。
 2. **登录 GitHub 并管理仓库**：
    - 打开底部「仓库」Tab → 点击「使用 Token 登录」。
    - 点击「1. 去 GitHub 创建 Token（自动勾选权限）」，页面会预填 `repo, read:user, delete_repo` 权限（Classic Token 推荐）。如果你不需要在 App 内删除仓库，可以在 GitHub 页面取消勾选 `delete_repo`；之后删除仓库会提示权限不足。
@@ -112,6 +112,7 @@ keyPassword=***
 - `CoreAndroidTest`：链接归一化、记录存储、偏好设置等（11 项）
 - `GitHubClientTest`：GitHub 用户 / 仓库 / 文件列表 JSON 解析、URL 编码、AuthStore 非敏感字段（7 项）
 - `TranslateEngineTest`：翻译术语表、批量去重与缓存、Edge 主服务、MyMemory / Google 回退与冷却、全失败提示、分块与进度、异步主线程回调、内置 JS 资源打包（8 项）
+- `VpnCompatTest`：Android 版本兼容回归测试，确认 `setMetered` 仅在 API 29+ 调用（1 项）
 - `MainUiTest`：Robolectric 界面冒烟测试、四个 Tab 切换、登录面板与诊断日志入口、首页 / 菜单翻译入口与文本翻译弹层、浅色 / 深色截图（10 项）
 - `RepoSnapshotTest`：注入示例数据渲染已登录仓库列表 / 详情并生成截图（1 项）
 - `GitHubLiveApiTest`：可选的**真实 GitHub API 冒烟测试**，未设置环境变量时自动跳过。设置 `GITPOCKET_LIVE_TOKEN`（需要 `repo` 与 `delete_repo` 权限的 Token）后运行，会在你的账号下创建唯一命名的临时私有仓库，完整验证：读取用户 → 建仓 → 列表 → 上传 / 覆盖 / 子目录 → 公开 / 私有切换 → 删除文件 → 删除仓库 → 验证 404，最后确保清理临时仓库。
@@ -131,6 +132,13 @@ GITPOCKET_LIVE_TRANSLATE=1 ./gradlew testDebugUnitTest --tests com.gitpocket.app
 > 如果测试环境经过 TLS 代理，需要让测试 JVM 信任系统 CA（例如 `JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts"`）。
 
 ## 更新日志
+
+### v1.0.3
+
+- 修复 Android 8 / 9 开启直连加速时报 `NoSuchMethodError: setMetered` 的问题：`VpnService.Builder.setMetered(boolean)` 仅存在于 Android 10（API 29）及以上，现改为 API 29+ 才通过反射调用，旧系统直接跳过并继续建立 DNS 通道。
+- 修复 Android 8 / 9 搜索链接编码兼容问题：`URLEncoder.encode(String, Charset)` 需要 API 33，改用兼容的 UTF-8 字符串重载。
+- 移除主题中需要 API 27 的 `windowLightNavigationBar` 属性，统一由 `WindowInsetsControllerCompat` 设置浅色 / 深色导航栏图标。
+- 新增 `VpnCompatTest` 版本兼容回归测试；Android Lint `NewApi` 检查零错误；版本号升级至 `1.0.3`（versionCode 4）。
 
 ### v1.0.2
 
@@ -153,7 +161,7 @@ GITPOCKET_LIVE_TRANSLATE=1 ./gradlew testDebugUnitTest --tests com.gitpocket.app
 
 ## 已知限制
 
-- 本项目在无真机的云环境中开发，**尚未在实体手机上验证 VPN 授权、前台服务保活与各厂商 ROM 兼容性**；v1.0.1 的 VPN 闪退修复属于防御性加固 + 日志埋点，尚未拿到实机崩溃日志确认具体根因。若开启加速仍异常，请通过「设置 → 诊断日志」反馈。
+- 本项目在无真机的云环境中开发；v1.0.3 已根据真机截图修复 Android 8 / 9 上 `VpnService.Builder.setMetered` 引发的加速失败问题，并排查修复了其他高版本 API 兼容问题，但 VPN 授权、前台服务保活与各厂商 ROM 兼容性仍需在实体手机上进一步确认。若开启加速仍有异常，请通过「设置 → 诊断日志」反馈。
 - 翻译功能同样尚未在真机上人工验收：整页翻译依赖 WebView 执行 JS 替换可见文本节点（不改网页源代码，不影响登录和表单提交，但极少数动态刷新内容的页面可能需要重新点「译」）；代码块、命令行和文件名会保持英文；单页最多翻译约 600 段 / 60000 字符，超出会提示只翻译前面内容；长按选区翻译依赖系统 WebView 的浮动工具栏菜单。
 - 翻译服务使用公开的免鉴权接口（Microsoft Edge 翻译为首选，MyMemory / Google 为备用），并非官方合作接口，没有可用性承诺，未来可能变更或限流；App 已内置回退与冷却机制，如果全部服务不可用会提示「翻译服务暂时不可用，请检查网络后重试」。
 - 仓库管理使用 GitHub REST API，受 GitHub 速率限制（认证用户每小时 5000 次）；上传单个文件上限 20 MB（受 GitHub Contents API 与内存限制）。暂不支持读取或编辑二进制文件内容、合并 PR、管理 Issues 等高级操作。

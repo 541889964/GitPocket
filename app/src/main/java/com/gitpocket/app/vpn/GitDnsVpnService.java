@@ -30,6 +30,7 @@ import com.gitpocket.app.dns.DohProvider;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -183,7 +184,7 @@ public class GitDnsVpnService extends VpnService {
         // Only the virtual /24 containing our DNS server is routed into the TUN.
         builder.addRoute(VPN_NETWORK, 24);
         builder.setBlocking(true);
-        builder.setMetered(false);
+        applyMeteredCompat(builder);
         // NOTE: deliberately do NOT call addDisallowedApplication(getPackageName()).
         // Our own WebView / API traffic must also resolve through this virtual DNS;
         // only 10.26.0.0/24 is routed into the tunnel, so all other traffic still
@@ -245,6 +246,29 @@ public class GitDnsVpnService extends VpnService {
         thread.setDaemon(true);
         readerThread = thread;
         thread.start();
+    }
+
+    /**
+     * VpnService.Builder.setMetered(boolean) only exists on Android 10 (API 29)+.
+     * Calling it directly on Android 8/9 throws NoSuchMethodError. Keep the call behind a
+     * version guard and reflection so older ART verifiers never resolve the missing method.
+     */
+    static boolean supportsMetered(int sdkInt) {
+        return sdkInt >= Build.VERSION_CODES.Q;
+    }
+
+    @SuppressWarnings("JavaReflectionMemberAccess")
+    private void applyMeteredCompat(Builder builder) {
+        if (!supportsMetered(Build.VERSION.SDK_INT)) {
+            return;
+        }
+        try {
+            Method setMetered = Builder.class.getMethod("setMetered", boolean.class);
+            setMetered.invoke(builder, false);
+        } catch (Throwable t) {
+            // OEM might hide the API even on newer releases; metered is only a hint.
+            CrashLog.mark(this, "vpn:setMetered skipped " + describe(t));
+        }
     }
 
     private void readLoop() {

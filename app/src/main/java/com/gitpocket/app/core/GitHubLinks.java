@@ -3,8 +3,8 @@ package com.gitpocket.app.core;
 import android.net.Uri;
 import android.text.TextUtils;
 
+import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /** URL helpers shared by the home screen, browser and download pipeline. */
@@ -24,7 +24,12 @@ public final class GitHubLinks {
 
     public static String searchUrl(String query) {
         String q = query == null ? "" : query.trim();
-        return SEARCH_PREFIX + URLEncoder.encode(q, StandardCharsets.UTF_8) + "&type=repositories";
+        // Use the String overload: URLEncoder.encode(String, Charset) needs API 33.
+        try {
+            return SEARCH_PREFIX + URLEncoder.encode(q, "UTF-8") + "&type=repositories";
+        } catch (UnsupportedEncodingException e) {
+            return SEARCH_PREFIX + Uri.encode(q) + "&type=repositories";
+        }
     }
 
     /** Turns whatever the user typed into a safe https URL or a GitHub search. */

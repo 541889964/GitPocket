@@ -35,7 +35,7 @@ import java.util.Arrays;
 
 /** Settings grouped into a few calm glass cards: appearance, acceleration, downloads, data, about. */
 public class SettingsView extends ScrollView {
-    public static final String VERSION_NAME = "1.0.2";
+    public static final String VERSION_NAME = "1.0.3";
 
     public interface Host {
         void applyTheme(int mode);
